@@ -1,0 +1,13 @@
+# Local environments and credentials
+/.venv/
+.env
+.env.*
+!.env.example
+
+# Rollouts, observations, recordings and traces
+/output/
+/rollouts/
+
+# Python caches
+__pycache__/
+*.py[cod]
