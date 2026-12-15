@@ -5,6 +5,7 @@ import fcntl
 import json
 import mmap
 import os
+import select
 import struct
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 
+import cv2
 import numpy as np
 import sapien
 from PIL import Image
@@ -34,6 +36,8 @@ PANDA = (
 )
 HOME = np.array([0.68, -0.4, 0, -2, 0, 1.6, np.pi / 4, 0.04, 0.04])
 WIDTH, HEIGHT = 960, 720  # Preserve the 4:3 field of view.
+PHYSICS_HZ, CAMERA_HZ = 250, 60
+RT_SAMPLES, RT_DEPTH = 4, 3
 FRAME_HEADER = struct.Struct("<QQ")  # physics tick, sampling time in monotonic ns
 FRAME_BYTES = FRAME_HEADER.size + WIDTH * HEIGHT * 3
 
@@ -43,7 +47,7 @@ def setup(width=WIDTH, height=HEIGHT, *, camera=True):
     start = json.loads((TASK / "messy.json").read_text())
     table = start["table"]
     env = create_scene(
-        headless=True, render_freq=0, scene_fps=250,
+        headless=True, render_freq=0, scene_fps=PHYSICS_HZ,
         table_texture_id=start["table_texture"],
         **{f"table_{key}": value for key, value in table.items()},
     )
@@ -72,8 +76,12 @@ def setup(width=WIDTH, height=HEIGHT, *, camera=True):
             joint.set_drive_properties(400, 20, 10)
         joint.set_drive_target(HOME[i])
 
+    cv2.setNumThreads(1)
     if not camera:
         return env, arm, None
+    # OrganizeIt resets these to 32 and 8 on scene creation. Keep OptiX denoising.
+    sapien.render.set_ray_tracing_samples_per_pixel(RT_SAMPLES)
+    sapien.render.set_ray_tracing_path_depth(RT_DEPTH)
     camera = add_camera(
         env, width=width, height=height, eye=(0, -1.36, 2.64), target=(0, 0.085, 1.09), fovy=0.62
     )
@@ -83,7 +91,12 @@ def setup(width=WIDTH, height=HEIGHT, *, camera=True):
 def observe(scene, camera):
     scene.update_render()
     camera.take_picture()
-    return np.ascontiguousarray(np.clip(camera.get_picture("Color")[..., :3] * 255, 0, 255), dtype=np.uint8)
+    rgba = camera.get_picture("Color")
+    # Pack RGB first so scaling and clipping run on a contiguous buffer.
+    rgb = cv2.cvtColor(rgba, cv2.COLOR_RGBA2RGB)
+    rgb *= 255
+    np.clip(rgb, 0, 255, out=rgb)
+    return rgb.astype(np.uint8)
 
 
 @contextmanager
@@ -143,7 +156,13 @@ def codex_command(out):
         "to match the second image. Both use the same fixed RGB camera. Use observe_goal to "
         "see the target again and get_robot_state for the current arm pose and joint limits. "
         "Coordinates are metres relative to the table centre, x right, y away, z up. "
-        "Yaw is in degrees and joint angles are in radians. solve_ik only computes angles. "
+        "Use ordered absolute waypoints in points=[[...], ...]. move_j interpolates seven "
+        "joint angles in radians. move_l uses straight TCP segments with [x,y,z,qw,qx,qy,qz]. "
+        "move_xyzyaw uses [x,y,z,yaw_degrees] and requires tilt_deg <= 10 on entry. "
+        "Top-down yaw 0 corresponds to quat_wxyz=[0,1,0,0] with the jaws opening along y. "
+        "All xyz targets in metres: |x|<=0.60, |y|<=0.35, 0.012<=z<=0.55. "
+        "No automatic lift or obstacle avoidance. Specify every waypoint yourself. "
+        "Only the end or a stall returns a frame. solve_ik computes angles without moving. "
         "Images are 960x720. Each movement returns the measured state and an RGB frame "
         "sampled together at or after motion completion. Check the outcome "
         "before choosing the next action. Motion completion does not guarantee a grasp. "
@@ -174,24 +193,27 @@ def collect(proc, trace):
 
 
 def samples(path, run):
-    """Follow complete lines without blocking the simulator on video encoding."""
-    while not path.exists():
-        if run.done():
-            raise RuntimeError(f"No frames produced. Codex exited with {run.result()}. See {path.parent}")
-        time.sleep(.005)
-    with path.open() as f:
-        while True:
-            offset = f.tell()
-            line = f.readline()
-            if line.endswith("\n"):
-                yield json.loads(line)
-            elif run.done():
-                if line:
-                    raise ValueError(f"Incomplete sample in {path}")
-                return
-            else:
-                f.seek(offset)
-                time.sleep(.002)
+    """Wait for the first writer without hanging if Codex fails to start MCP."""
+    # Even a named pipe can block on filesystem journal writes for access times.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOATIME)) as f:
+        os.set_blocking(f.fileno(), True)
+        while not select.select([f], [], [], .1)[0]:
+            if run.done():
+                raise RuntimeError(f"No frames produced. Codex exited with {run.result()}. See {path.parent}")
+        for line in f:
+            if not line.endswith("\n"):
+                raise ValueError(f"Incomplete sample in {path}")
+            sample = json.loads(line)
+            if "error" in sample:
+                raise RuntimeError(sample["error"])
+            yield sample
+
+
+def moved(key, previous):
+    # Compare to the last render, never the previous sample, so slow motion accumulates.
+    delta = np.abs(key - previous)
+    return (delta[:7].sum() >= 0.00015 or delta[7:9].max() >= 0.00005
+            or np.any(delta[9:] >= 0.0001))
 
 
 def record(out, run, scene, camera_slot):
@@ -201,37 +223,63 @@ def record(out, run, scene, camera_slot):
     options = {"video_track_timescale": "1000000", "movflags": "frag_keyframe+empty_moov+default_base_moof"}
     with av.open(str(dest / "scene.mp4"), "w", options=options) as movie, \
             (dest / "frames.jsonl").open("x", buffering=1) as index:
-        stream = movie.add_stream("libx264", rate=25)
+        stream = movie.add_stream("libx264", rate=CAMERA_HZ)
         stream.width, stream.height, stream.pix_fmt = WIDTH, HEIGHT, "yuv420p"
         stream.time_base = stream.codec_context.time_base = Fraction(1, 1_000_000)
-        stream.options = dict(preset="veryfast", crf="17", tune="zerolatency", bf="0", g="25", threads="3")
-        previous = None
+        stream.options = dict(preset="veryfast", crf="17", tune="zerolatency", bf="0", g=str(CAMERA_HZ), threads="3")
+        converter = av.video.reformatter.VideoReformatter()
+        previous = activity = None
+        last_render = 0
         for n, row in enumerate(samples(out / "trace/frames.pending", run)):
             if n == 0:
                 zero = row["mono_ns"]
-            pts = (row["mono_ns"] - zero + 500) // 1000
+            # Playback advances on task time. Keep the real capture clocks separately.
+            pts = (row["mono_ns"] - zero - row["paused_ns"] + 500) // 1000
             key = np.array(row["q"] + sum(row["poses"].values(), []))
-            changed = previous is None or np.max(np.abs(key - previous)) > 1e-6
+            changed = (previous is None or row["activity"] != activity
+                       or n - last_render >= CAMERA_HZ // 4 or moved(key, previous))
             if changed:
                 arm.qpos = key[:9]
                 for name, p in row["poses"].items():
                     env.objects[name].entity.set_pose(sapien.Pose(p[:3], p[3:]))
                 rgb = observe(env.scene, camera)
-                previous = key
+                previous, activity, last_render = key, row["activity"], n
             with camera_slot() as data:
                 if changed:
                     data[FRAME_HEADER.size:] = memoryview(rgb).cast("B")
                 FRAME_HEADER.pack_into(data, 0, row["tick"], row["mono_ns"])
             published_ns = time.monotonic_ns()
-            frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+            if changed:
+                frame = converter.reformat(av.VideoFrame.from_ndarray(rgb, format="rgb24"), format=stream.pix_fmt)
             frame.pts, frame.time_base = pts, Fraction(1, 1_000_000)
             for packet in stream.encode(frame):
                 movie.mux(packet)
-            meta = {k: row[k] for k in ("wall_ns", "mono_ns", "tick")}
+            meta = {k: row[k] for k in ("wall_ns", "mono_ns", "tick", "paused_ns")}
+            if n == 0:
+                meta.update(fps=CAMERA_HZ, physics_hz=PHYSICS_HZ, rt_samples=RT_SAMPLES, rt_depth=RT_DEPTH)
             gap = round(sum(row["q"][7:]) * 1000, 3)
-            print(json.dumps(dict(frame=n, pts_us=pts, gap_mm=gap, published_ns=published_ns, **meta)), file=index)
+            print(json.dumps(dict(frame=n, pts_us=pts, gap_mm=gap, published_ns=published_ns,
+                                  rendered=bool(changed), source_frame=last_render, **meta)), file=index)
         for packet in stream.encode():
             movie.mux(packet)
+    if previous is None:
+        raise ValueError("No camera samples recorded")
+    return row["tick"]
+
+
+def close_camera(trace, final_tick):
+    # Codex can terminate the MCP process mid-pause before its finally block runs.
+    # Only the supervisor knows when both the process and the recording have stopped.
+    path = trace / "panda.jsonl"
+    with path.open() as f:
+        pauses = [e for e in map(json.loads, f) if e["event"].startswith("camera.")]
+    if pauses and pauses[-1]["event"] == "camera.pause":
+        if pauses[-1]["tick"] != final_tick:
+            raise ValueError("Physics advanced past an unclosed camera pause")
+        with path.open("a") as f:
+            print(json.dumps(dict(event="camera.stop", source="runner", tick=final_tick,
+                                  published_tick=final_tick, wall_ns=time.time_ns(),
+                                  mono_ns=time.monotonic_ns())), file=f)
 
 
 def run_episode(out):
@@ -244,6 +292,7 @@ def run_episode(out):
     scene = setup()
     observe(scene[0].scene, scene[2])  # Warm up the recorder before starting the clock.
     cmd = codex_command(out)
+    os.mkfifo(trace / "frames.pending", mode=0o600)
     (trace / "invocation.json").write_text(json.dumps(dict(start_ns=time.time_ns(), argv=cmd), indent=2))
     with frame_buffer(trace, writer=True) as camera_slot, \
             (trace / "stderr.log").open("x") as err, ThreadPoolExecutor(1) as pool, \
@@ -251,11 +300,12 @@ def run_episode(out):
                              env=dict(os.environ, TMPDIR=str(out))) as proc:
         log = pool.submit(collect, proc, trace)
         try:
-            record(out, log, scene, camera_slot)
+            final_tick = record(out, log, scene, camera_slot)
+            code = log.result()
         finally:
             if proc.poll() is None:
                 proc.terminate()
-        code = log.result()
+    close_camera(trace, final_tick)
     (trace / "frames.pending").unlink()
     replay.build(out)
     return code

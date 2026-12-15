@@ -6,13 +6,13 @@ from datetime import datetime
 import json
 from pathlib import Path
 import re
-from statistics import median
+from statistics import median, quantiles
 import subprocess
 import tempfile
 import textwrap
 
 ROOT = Path(__file__).resolve().parent
-MOTIONS = {"move_eef", "move_joint", "gripper"}
+MOTIONS = {"move_j", "move_l", "move_xyzyaw", "gripper", "move_eef", "move_joint"}
 
 
 def rows(path):
@@ -27,9 +27,14 @@ def fmt(ms):
 
 
 def describe(name, args):
-    if name in ("solve_ik", "move_eef") and all(k in args for k in ("x", "y", "z", "yaw")):
+    if name in ("move_j", "move_l", "move_xyzyaw"):
+        points = args.get("points")
+        if not isinstance(points, list) or not points:
+            return "No waypoints"
+        return f"{len(points)} waypoint" + ("s" if len(points) != 1 else "")
+    if name in ("solve_ik", "move_eef") and all(k in args for k in ("x", "y", "z")):
         xyz = "  ".join(f"{args[k]*1000:g}" for k in "xyz")
-        return f"{xyz} mm   {args['yaw']:g}°"
+        return f"{xyz} mm" + (f"   {args['yaw']:g}°" if args.get("yaw") is not None else "")
     if name == "gripper" and "width" in args:
         return f"Set gap to {args['width']*1000:g} mm"
     if name == "run":
@@ -50,6 +55,10 @@ def frames(run):
         if (sample["frame"] != i or abs(round(float(stamp)*1e6) - pts) > 1 or
                 (i and pts <= result[-1]["pts_us"]) or (not i and pts != 0)):
             raise ValueError(f"Video index mismatch at frame {i}")
+        if "source_frame" in sample:
+            source = i if sample["rendered"] else (result[-1]["source_frame"] if i else -1)
+            if source < 0 or source != sample["source_frame"]:
+                raise ValueError(f"Invalid pixel source at frame {i}")
         if "gap_mm" not in sample:
             state = next(old)
             if state["mono_ns"] != sample["mono_ns"]:
@@ -61,6 +70,37 @@ def frames(run):
     return result
 
 
+def task_clock(events, zero):
+    """Map both endpoints and everything inside each pause to one task instant."""
+    starts, ends, excluded = [], [], [0]
+    pauses = []
+    for e in events:
+        if e["event"] == "camera.pause":
+            if len(starts) != len(ends):
+                raise ValueError("Nested camera pause")
+            starts.append(e["mono_ns"])
+            pauses.append(dict(ms=round((starts[-1] - zero - excluded[-1]) / 1e6),
+                               tick=e["tick"], pending=e["pending"], wall=e["wall_ns"] // 1_000_000))
+        elif e["event"] in ("camera.resume", "camera.stop", "camera.timeout"):
+            if len(starts) == len(ends) or pauses[-1]["tick"] != e["tick"]:
+                raise ValueError(f"Unmatched camera pause at tick {e['tick']}")
+            ends.append(e["mono_ns"])
+            elapsed = ends[-1] - starts[-1]
+            excluded.append(excluded[-1] + elapsed)
+            pauses[-1].update(after=e["wall_ns"] // 1_000_000, duration_ms=elapsed / 1e6,
+                              outcome=e["event"].split(".")[1])
+    if len(starts) != len(ends):
+        raise ValueError("Unclosed camera pause")
+
+    def task_ns(mono_ns):
+        count = bisect.bisect_right(starts, mono_ns)
+        if count:
+            mono_ns = max(mono_ns, ends[count-1])
+        return max(0, mono_ns - zero - excluded[count])
+
+    return task_ns, pauses
+
+
 def prepare(run, dest):
     trace = run / "trace"
     samples = frames(run)
@@ -68,13 +108,18 @@ def prepare(run, dest):
     start = samples[0]["wall_ns"] // 1_000_000
     status = json.loads((trace / "exit.json").read_text())
     events = list(rows(trace / "panda.jsonl"))
+    task_ns, pauses = task_clock(events, zero)
+    for sample in samples:
+        if (task_ns(sample["mono_ns"]) + 500) // 1000 != sample["pts_us"]:
+            raise ValueError(f"Task clock disagrees with video at frame {sample['frame']}")
+    completed = {e["tick"]: e["step"] for e in events if e["event"] == "motion.end"}
     archive = iter([e["image"] for e in events if e["event"] == "view"])
     calls, notes, by_id, motions = [], [], {}, []
     views = [dict(ms=0, label="Start", file="start.png")]
     for row in rows(trace / "codex.jsonl"):
         ev = row["event"]
         item = ev.get("item", {})
-        ms = max(0, round((row["mono_ns"] - zero) / 1e6))
+        ms = round(task_ns(row["mono_ns"]) / 1e6)
         kind = ev["type"]
         meta = dict(mono_ns=row["mono_ns"], wall_ns=row["wall_ns"], source="codex", event=kind)
         if item.get("type") == "agent_message" and kind == "item.completed":
@@ -94,11 +139,18 @@ def prepare(run, dest):
             elif kind == "item.completed":
                 call = by_id[key]
                 call.update(done=ms, failed=item["status"] != "completed")
-                if name in MOTIONS and not call["failed"]:
+                if name in MOTIONS and item.get("result"):
                     first = item["result"]["content"][0]
-                    if first["type"] == "text" and '"step"' in first["text"]:
-                        feedback = json.loads(first["text"])
-                        call["step"] = meta["step"] = feedback["step"]
+                    text = first.get("text", "")
+                    if call["failed"]:
+                        # A camera timeout can follow a completed motion. The
+                        # required tick is its exact end tick, not a time guess.
+                        timeout = re.search(r"Camera stalled at tick \d+, need tick (\d+)$", text)
+                        if timeout and int(timeout[1]) in completed:
+                            call["step"] = meta["step"] = completed[int(timeout[1])]
+                            meta["error"] = text
+                    elif '"step"' in text:
+                        call["step"] = meta["step"] = json.loads(text)["step"]
                 if name == "view_image" and not call["failed"]:
                     # The agent may overwrite the same path after each view.
                     saved = next(archive, None)
@@ -126,7 +178,7 @@ def prepare(run, dest):
     events.sort(key=lambda e: e["mono_ns"])
     for seq, e in enumerate(events):
         e.setdefault("source", "panda")
-        ms = max(0, round((e["mono_ns"] - zero) / 1e6))
+        ms = round(task_ns(e["mono_ns"]) / 1e6)
         e.update(t_ms=ms, seq=seq)
         if e["event"] == "motion.begin":
             step = e["step"]
@@ -134,7 +186,24 @@ def prepare(run, dest):
             if call is None or step != len(motions) + 1:
                 raise ValueError(f"Cannot match motion #{step} to a tool call")
             call["step"] = step
+            points = e.get("points")
             motions.append(dict(ms=ms, step=step, name=call["name"], target=call["detail"]))
+        if e["event"] == "motion.waypoint":
+            if not motions or motions[-1]["step"] != e["step"]:
+                raise ValueError(f"Unmatched waypoint at step {e['step']}")
+            m = motions[-1]
+            if m["name"] == "gripper":
+                continue
+            segments = m.setdefault("segments", [])
+            if not points or e["index"] != len(segments) + 1 or e["index"] > len(points):
+                raise ValueError(f"Invalid waypoint index at step {e['step']}")
+            label = f"{e['index']}/{len(points)}"
+            if m["name"] != "move_j":
+                point = points[e["index"]-1]
+                label += "  " + " ".join(f"{float(v)*1000:.0f}" for v in point[:3]) + " mm"
+                if m["name"] == "move_xyzyaw":
+                    label += f" {float(point[3]):g}°"
+            segments.append(dict(ms=segments[-1]["end"] if segments else m["ms"], end=ms, target=label))
         if e["event"] == "motion.end":
             if not motions or motions[-1]["step"] != e["step"]:
                 raise ValueError(f"Unmatched motion end #{e['step']}")
@@ -149,29 +218,52 @@ def prepare(run, dest):
                 print(json.dumps(e, ensure_ascii=False), file=log)
         (dest / "events.jsonl").replace(trace / "events.jsonl")
     views.sort(key=lambda v: v["ms"])
-    duration = max(round(samples[-1]["pts_us"]/1000) + 40, events[-1]["t_ms"])
-    data = dict(run=run.name, start=start, duration=duration, complete=status.get("code") == 0,
-                calls=calls, notes=notes, motions=motions, views=views,
+    fps = samples[0].get("fps", 25)  # Original 25 Hz recordings have no rate field.
+    duration = max(round(samples[-1]["pts_us"]/1000 + 1000/fps), events[-1]["t_ms"])
+    data = dict(run=run.name, start=start, duration=duration, fps=fps, complete=status.get("code") == 0,
+                calls=calls, notes=notes, motions=motions, views=views, pauses=pauses,
                 gap=[[round(s["pts_us"]/1000), max(0, round(s["gap_mm"], 1))] for s in samples])
     if "published_ns" in samples[0]:
+        by_tick = {s["tick"]: s for s in samples}
         observations = [e for e in events if e["event"] == "observation"]
         for e in observations:
-            sample = samples[e["sampled_tick"] // 10]
-            if (sample["tick"] != e["sampled_tick"] or sample["mono_ns"] != e["sampled_ns"]
-                    or sample["tick"] < e["min_tick"]):
+            sample = by_tick.get(e["sampled_tick"])
+            if (sample is None or sample["mono_ns"] != e["sampled_ns"]
+                    or samples[sample.get("source_frame", sample["frame"])]["tick"] < e["min_tick"]):
                 raise ValueError(f"Observation and recording disagree for {e['image']}")
 
         def stats(deltas):
             ms = [ns / 1e6 for ns in deltas]
-            return dict(count=len(ms), median=round(median(ms), 2), max=round(max(ms), 2)) if ms else None
+            if not ms:
+                return None
+            p99 = quantiles(ms, n=100, method="inclusive")[-1] if len(ms) > 1 else ms[0]
+            return dict(count=len(ms), median=round(median(ms), 2), p99=round(p99, 2), max=round(max(ms), 2))
 
         data["timing_ms"] = dict(
+            camera_pause=stats(p["duration_ms"] * 1_000_000 for p in pauses),
+            task_frame_interval=stats((b["pts_us"] - a["pts_us"]) * 1000 for a, b in zip(samples, samples[1:])),
             frame_interval=stats(b["mono_ns"] - a["mono_ns"] for a, b in zip(samples, samples[1:])),
+            publish_interval=stats(b["published_ns"] - a["published_ns"] for a, b in zip(samples, samples[1:])),
             camera_publish=stats(s["published_ns"] - s["mono_ns"] for s in samples),
             image_age=stats(e["mono_ns"] - e["sampled_ns"] for e in observations),
             observe=stats(e["mono_ns"] - e["requested_ns"] for e in observations if not e["min_tick"]),
             motion_feedback=stats(e["mono_ns"] - e["requested_ns"] for e in observations if e["min_tick"]),
         )
+    if "rendered" in samples[0]:
+        # Use elapsed wall time here so excluding pauses cannot hide a slow renderer.
+        elapsed_ns = samples[-1]["mono_ns"] - zero
+        data["camera"] = dict(
+            wall_hz=round((len(samples) - 1) * 1e9 / elapsed_ns, 4) if elapsed_ns else None,
+            frames=len(samples), rendered=sum(s["rendered"] for s in samples),
+            rt_samples=samples[0]["rt_samples"],
+            over_budget=sum((s["published_ns"] - s["mono_ns"]) * fps > 1_000_000_000 for s in samples),
+        )
+        if "source_frame" in samples[0]:
+            data["camera"]["rt_depth"] = samples[0]["rt_depth"]
+            data["timing_ms"]["pixel_age"] = stats(
+                e["mono_ns"] - samples[by_tick[e["sampled_tick"]]["source_frame"]]["mono_ns"]
+                for e in observations
+            )
     return data
 
 
@@ -182,15 +274,16 @@ def intervals(items, end):
             yield a, b, data
 
 
-def subtitles(d, path, count):
-    """Timed graphics for the portable MP4. One 50 fps output frame covers 40 ms of source time."""
-    end = count + 250
+def subtitles(d, path, count, end):
+    """One output frame per source interval, presented at twice the camera rate."""
+    fps = d["fps"]
     white, grey, mint, amber, blue = "F5F8FC", "AFC3D6", "54E5C4", "FFC477", "85BCFF"
     mono = "DejaVu Sans Mono"
     def stamp(n):
-        return f"{n//180000}:{n//3000%60:02}:{n//50%60:02}.{2*n%100:02}"
+        cs = n * 100 // (2 * fps)
+        return f"{cs//360000}:{cs//6000%60:02}:{cs//100%60:02}.{cs%100:02}"
     def index(ms):
-        return (ms+39)//40
+        return (ms * fps + 999) // 1000
     def bgr(rgb):
         return rgb[4:] + rgb[2:4] + rgb[:2]
     lines = ["""[Script Info]
@@ -225,16 +318,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     begin = datetime.fromtimestamp(d["start"]/1000).astimezone()
     label(0, end, 830, 43, begin.strftime("%Y-%m-%d"), 30, grey, mono)
     label(0, end, 1260, 43, begin.tzname(), 24, grey)
-    label(0, end, 1400, 43, "Elapsed", 28, grey)
+    label(0, end, 1400, 43, "Task time", 28, grey)
     label(0, end, 1700, 43, "/ "+fmt(d["duration"]), 31, grey, mono)
     box(0, 86, 1920, 6, "334659")
     previous = None
     stamps = [v[0] for v in d["gap"]]
+    wall_points = [(0, d["start"])] + [(p["ms"], p["after"]) for p in d["pauses"]]
+    jump = 0
     changes = []
     for n in range(count+1):
-        ms = min(d["duration"], n*40)
+        ms = min(d["duration"], round(n * 1000 / fps))
         b = n+1 if n < count else end
-        wall = datetime.fromtimestamp((d["start"]+ms)/1000)
+        while jump+1 < len(wall_points) and wall_points[jump+1][0] <= ms:
+            jump += 1
+        at, wall_ms = wall_points[jump]
+        wall = datetime.fromtimestamp((wall_ms + ms - at) / 1000)
         label(n, b, 1010, 43, wall.strftime("%H:%M:%S.%f")[:11], 39, white, mono, True)
         label(n, b, 1544, 43, fmt(ms), 34, mint, mono, True)
         gap = d["gap"][bisect.bisect_right(stamps, ms)-1][1]
@@ -290,15 +388,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         label(a, b, 32, 1036, f"#{m['step']:02}  {m['name']}", 30, white, mono, True)
         label(a, stop, 304, 1036, "Moving", 28, amber)
         label(stop, b, 304, 1036, m.get("status", "Interrupted").capitalize(), 26, mint)
-        label(a, b, 830, 1036, m["target"][:26], 28, white, mono, False, 6)
+        targets = [(index(s["ms"]), s["target"]) for s in m.get("segments", [m])]
+        for start, finish, text in intervals(targets, b):
+            label(start, finish, 830, 1036, text[:28], 25, white, mono, False, 6)
     path.write_text("\n".join(lines)+"\n")
 
 
 def export(run, dest, d):
     tmp = dest / "encode"
     tmp.mkdir()
-    count = (d["duration"]+39)//40
-    subtitles(d, tmp / "overlay.ass", count)
+    fps = 2 * d["fps"]
+    count = (d["duration"] * d["fps"] + 999) // 1000
+    end = count + 5 * fps
+    subtitles(d, tmp / "overlay.ass", count, end)
 
     def scale(source, name):
         subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-vf",
@@ -309,14 +411,14 @@ def export(run, dest, d):
     scale(run / "obs/goal.png", "goal.png")
     with (tmp / "images.ffconcat").open("w") as f:
         print("ffconcat version 1.0", file=f)
-        views = [((v["ms"]+39)//40, v["file"]) for v in d["views"]]
-        for a, b, name in intervals(views, count+250):
+        views = [((v["ms"] * d["fps"] + 999) // 1000, v["file"]) for v in d["views"]]
+        for a, b, name in intervals(views, end):
             source = dest if name.startswith("view-") else run / "obs"
             scale(source / name, f"{a}.png")
-            print(f"file {a}.png\noption framerate 50\nduration {(b-a)/50:.2f}", file=f)
+            print(f"file {a}.png\noption framerate {fps}\nduration {(b-a)/fps:.9f}", file=f)
 
-    graph = ("[0:v]settb=1/1000000,setpts=(PTS-STARTPTS)/2,fps=50:round=near,"
-             f"tpad=stop_mode=clone:stop=-1,trim=end_frame={count+250},"
+    graph = (f"[0:v]settb=1/1000000,setpts=(PTS-STARTPTS)/2,fps={fps}:round=near,"
+             f"tpad=stop_mode=clone:stop=-1,trim=end_frame={end},"
              "scale=1200:900:flags=lanczos:out_color_matrix=bt709,setsar=1,"
              "pad=1920:1080:0:92:color=0x101B28[page];"
              "[page][1:v]overlay=1232:156[ref];[ref][2:v]overlay=1568:156,"
@@ -328,7 +430,7 @@ def export(run, dest, d):
     subprocess.run(["ffmpeg", "-v", "error", "-filter_complex_threads", "6", "-i",
                     run / "video/scene.mp4", "-i", "goal.png", "-safe", "0", "-f", "concat",
                     "-i", "images.ffconcat", "-filter_complex", graph, "-map", "[out]",
-                    "-c:v", *encoder, "-pix_fmt", "yuv420p", "-g", "100", "-colorspace", "bt709",
+                    "-c:v", *encoder, "-pix_fmt", "yuv420p", "-g", str(2 * fps), "-colorspace", "bt709",
                     "-movflags", "+faststart", "2x.mp4"], cwd=tmp, check=True)
     (tmp / "2x.mp4").replace(dest / "2x.mp4")
 
