@@ -60,6 +60,9 @@ aside{min-width:0;display:flex;gap:14px;flex-direction:column}
 .refs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 #task{padding:0 14px}
 #instruction{margin:0 0 10px;color:#dae1e9;font-size:13px;line-height:1.55;max-height:clamp(102px,15vh,182px);overflow:auto;overflow-wrap:anywhere}
+#goalButton:not([hidden])+#task{grid-column:1/-1;grid-row:2;padding-top:10px}
+#goalButton:not([hidden])+#task .label{display:none}
+#goalButton:not([hidden])+#task #instruction{max-height:61px}
 #evaluation{padding:10px 15px;flex-shrink:0;max-height:114px;overflow:auto}
 #evaluation .row{color:#a9cdfc;font-size:13px}
 #verdict{color:var(--fg);font:12px var(--mono)}
@@ -94,7 +97,7 @@ aside{min-width:0;display:flex;gap:14px;flex-direction:column}
 .entry strong{font:13px var(--mono);color:#c5d4e3;white-space:nowrap}
 .entry em{font-style:normal;color:var(--muted);font-size:12px;text-align:right}
 .entry.motion strong{color:var(--gold)}.entry.vision strong,.entry.note strong{color:var(--mint)}
-.entry.note em{overflow-wrap:anywhere;min-width:0;grid-column:2/4;line-height:1.5;text-align:left}
+.entry.note em,.entry.environment em,.entry.pause em{overflow-wrap:anywhere;min-width:0;grid-column:2/4;line-height:1.5;text-align:left}
 .entry.here{background:#1d3634;border-left-color:var(--mint)}
 dialog{color:var(--fg);background:var(--panel);border-radius:12px;padding:0;border:1px solid var(--edge);max-width:94vw}
 dialog::backdrop{background:#05080be6}dialog img{display:block;max-width:90vw;max-height:82vh}
@@ -243,14 +246,16 @@ function update() {
   $('action').textContent=m?'#'+pad(m.step)+' '+m.name+' · '+(t>=m.end?m.status:v.ended?'interrupted':'moving'):'Arm idle';
   const target=m?.segments ? m.segments[latest(m.segments,t)].target : m?.target;
   $('target').textContent=m?.name==='move_eef'?'XYZ  '+target.replace(/mm\s+/, 'mm   Yaw '):target||'';
-  if(d.gap.length)$('width').textContent=d.gap[Math.max(0,latest(d.gap,t,x=>x[0]))][1].toFixed(1)+' mm';
+  const gap=d.gap[latest(d.gap,t,x=>x[0])];
+  $('gapLabel').hidden=$('width').hidden=!gap;
+  if(gap)$('width').textContent=gap[1].toFixed(1)+' mm';
   const r=latest(d.evaluations,t);
   if(r!==report){
     report=r;
     const item=d.evaluations[r];
-    $('evaluation').hidden=!item;
+    $('evaluation').hidden=!item||(item.success===null&&!item.reason&&!Object.keys(item.metrics).length);
     if(item){
-      $('verdict').textContent=item.success===null?'Unscored':item.success?'Success · yes':'Success · no';
+      $('verdict').textContent=item.success===null?'':item.success?'Success · yes':'Success · no';
       const metrics=$('metrics');
       metrics.replaceChildren();
       for(const [name,value] of Object.entries(item.metrics)){
@@ -330,25 +335,28 @@ async function get(path) {
 }
 async function loadRun(id,at=0) {
   v.pause();
-  const path='/'+id+'/', data=await get(path+'index.json');
+  const path='/'+encodeURIComponent(id)+'/', data=await get(path+'index.json');
   if(id!==$('runs').value)return;
   base=path;d=data;view=-1;note=-2;report=-2;
   d.pauses ??= [];d.evaluations ??= [];d.gap ??= [];
   const goal=d.goal!==false;
-  $('goalButton').hidden=!goal;$('task').hidden=goal;
+  $('goalButton').hidden=!goal;$('task').hidden=!d.instruction;
   if(goal)$('goal').src=base+'goal.png';
   else $('goal').removeAttribute('src');
   $('instruction').textContent=d.instruction||'';
-  $('gapLabel').hidden=$('width').hidden=!d.gap.length;
   $('status').title=d.instruction||'';
   const verdict = d.result?.success;
   $('status').textContent = !d.complete ? 'Interrupted' : verdict === true ? 'Final result · passed'
-    : verdict === false ? 'Final result · failed' : d.result ? 'Ready for review' : 'Finished';
+    : verdict === false ? 'Final result · failed' : 'Finished';
   const pausedMs=d.pauses.reduce((sum,p)=>sum+p.duration_ms,0);
   if(pausedMs)$('status').textContent+=' · '+(pausedMs/1000).toFixed(2)+' s skipped';
   $('status').className=d.complete?'':'interrupted';
   $('length').textContent='/ '+time(d.duration);seek.max=d.duration;
   $('download').href=base+'2x.mp4';$('download').download=d.run+'-2x.mp4';
+  $('download').hidden=true;
+  fetch(base+'2x.mp4',{method:'HEAD'}).then(response=>{
+    if(base===path)$('download').hidden=!response.ok;
+  }).catch(fail);
   $('timezone').textContent=new Intl.DateTimeFormat('en-US',{timeZoneName:'short'}).formatToParts(new Date(d.start)).find(p=>p.type==='timeZoneName').value;
   document.title=d.run+' · SimpleRUA Replay';
   $('ticks').replaceChildren();
@@ -362,8 +370,11 @@ async function loadRun(id,at=0) {
   events=d.calls.map(c=>({...c,type:c.step?'motion':['view_image','observe_goal','observe'].includes(c.name)?'vision':'tool',
     detail:c.failed?'Failed':c.step?'#'+pad(c.step)+' · '+c.detail:c.detail}));
   for(const e of d.notes)events.push({ms:e.ms,type:'note',name:e.final?'Final report':'Agent update',detail:e.text});
+  for(const e of d.messages||[])events.push({ms:e.ms,type:'environment',name:'Environment',detail:e.text});
   for(const p of d.pauses){
-    events.push({ms:p.ms,type:'pause',name:'Camera pause',detail:wallTime(p.wall)});
+    const kind=p.kind||'camera';
+    events.push({ms:p.ms,type:'pause',name:kind[0].toUpperCase()+kind.slice(1)+' pause',
+      detail:wallTime(p.wall)+(p.reason?' · '+p.reason:'')});
     events.push({ms:p.ms,type:'pause',name:p.outcome==='resume'?'Resume':'Stop',
       detail:wallTime(p.after)+' (+'+(p.duration_ms/1000).toFixed(2)+' s)'});
   }

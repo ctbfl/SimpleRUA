@@ -21,8 +21,8 @@ def codex_command(out, spec, tools, model=None, effort=None):
     prompt = [
         spec.instruction, spec.robot,
         "Use only the provided robot tools. get_robot_state reads the current robot state. "
-        "Use ordered absolute waypoints in points=[[...], ...]. Each motion returns measured "
-        "state and one matching RGB frame at or after completion or a stall. Check the outcome "
+        "Use ordered absolute waypoints in points=[[...], ...]. Each motion returns measurements "
+        "under state, motion status, and a matching RGB frame at or after completion or a stall. Check the outcome "
         "before choosing the next action. Physics keeps running while you think. "
         "The run tool runs bash in your writable work directory. Use python3 for notes and "
         "image analysis. Observations are read-only in $OBS. Use view_image for PNGs in work "

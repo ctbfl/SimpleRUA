@@ -34,11 +34,8 @@ async def main(out, policy, *tools):
             except asyncio.CancelledError:
                 await request
                 raise
-            text = [x.text for x in result.content if x.type == "text"]
             if result.isError:
-                raise RuntimeError(text)
-            if text and json.loads(text[0]).get("motion") == "stalled":
-                raise RuntimeError(text)
+                raise RuntimeError([x.text for x in result.content if x.type == "text"])
             return result
 
         def update(text):

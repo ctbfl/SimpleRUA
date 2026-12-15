@@ -104,9 +104,9 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
         with lock:
             write_line(events, dict(event=event, source=source, wall_ns=wall_ns or time.time_ns(),
                                     mono_ns=mono_ns or time.monotonic_ns(), **fields))
-        if event == "tool.begin":
+        if source == "tools" and event == "tool.begin":
             print(f"  robot.{fields['tool']}", flush=True)
-        elif event == "message":
+        elif source == agent and event == "message":
             print(fields["text"], flush=True)
 
     bridge = Bridge(out, env, log, shell=agent == "codex")
@@ -120,7 +120,7 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
         cmd = codex_command(out, spec, bridge.allowed, model, effort)
     else:
         raise ValueError(f"Unknown agent {agent!r}")
-    invocation = dict(format=2, agent=agent, model=model, effort=effort, start_ns=time.time_ns(),
+    invocation = dict(format=3, agent=agent, model=model, effort=effort, start_ns=time.time_ns(),
                       environment=f"{type(env).__module__}:{type(env).__qualname__}", task=spec.task_id,
                       instruction=spec.instruction, robot=spec.robot, tools=sorted(bridge.allowed),
                       goal=spec.goal is not None, metadata=spec.metadata, argv=cmd)
@@ -132,7 +132,7 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
             for sample in env.stream(stop):
                 if isinstance(sample, Event):
                     log(sample.kind, tick=sample.tick, source="environment", mono_ns=sample.mono_ns,
-                        wall_ns=sample.wall_ns, **sample.data)
+                        wall_ns=sample.wall_ns, data=sample.data)
                     continue
                 recorder.append(sample, bridge.publish)
                 if sample.evaluation and sample.evaluation.terminated:
@@ -173,15 +173,13 @@ def run_episode(env: Environment, *, output=Path("output"), agent="scripted", po
     """Run a freshly constructed environment. Return the completed run folder."""
     with ExitStack() as cleanup:
         cleanup.callback(env.close)
-        for program in ("ffmpeg", "ffprobe"):
-            subprocess.run([program, "-version"], stdout=subprocess.DEVNULL, check=True)
         out = run_dir or new_folder(output, env.spec.task_id)
         for name in ("work", "obs", "trace", "video"):
             (out / name).mkdir(mode=0o700)
         save_images(env.spec, out / "obs")
         result = supervise(out, env, agent, policy, model, effort, cleanup)
     from .replay.export import build
-    build(out)
+    build(out, require_mp4=False)
     if result["status"] == "agent_error":
         raise RuntimeError(f"Agent exited with {result['exit_code']}. See {out / 'trace/stderr.log'}")
     if result["status"] == "interrupted":

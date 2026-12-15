@@ -89,6 +89,10 @@ Use a single host monotonic clock in nanoseconds for all samples and events. Kee
 
 For each accepted motion, assign a consecutive step starting at one. Emit `Event("motion.begin", tick, dict(step=step, tool=name, points=points))` when execution begins, optional `motion.waypoint` events with `step` and a one-based `index`, then `motion.end` with `step` and `motion`. Return the same step and end tick. Provide fresh pixels at or after that tick. Frame fields `step` and `moving` describe activity at capture time. The [external example](../examples/planar_arm.py) implements this with a queue.
 
+The environment owns every key in `Frame.state`. To display the measured finger gap in replay, set `Frame.gripper_gap_m` in metres. Other environments can omit it. The recorder never derives a gap from a key such as `width`.
+
+Session format 3 stores `Event.data` under `data` alongside the event name, timestamp, tick and source. Use `Event("message", tick, {"text": "Calibration complete"})` for a public environment update in the web event log. Custom events stay in the trace. Reserve `motion.*` for the motion protocol and paired `<cause>.pause` and `<cause>.resume` events for [task clock pauses](evaluation.md).
+
 ## Data boundaries
 
 The trusted controller can access native poses for rendering and scoring. Only public robot measurements belong in `Frame.state` and tool responses. Keep scoring data in `Frame.evaluation`. The agent receives camera images and public task information. In Codex runs the shell can write only to `work/` and read observations in `obs/`. The browser serves an allowlist of recording assets. It never loads the environment or raw agent logs.

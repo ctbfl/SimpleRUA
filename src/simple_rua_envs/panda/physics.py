@@ -158,7 +158,7 @@ class Physics:
             job["index"] += 1
             return
         job["result"] = MotionResult(self.step, self.tick, motion, i+1)
-        self.mark("motion.end", step=self.step, measured={**measured, "motion": motion})
+        self.mark("motion.end", step=self.step, motion=motion, measured=measured)
         self.job = None
         self.lock.notify_all()
 
@@ -188,11 +188,11 @@ class Physics:
                 raise TimeoutError(f"Camera failed to drain at tick {self.tick}")
         return self.mark("camera.resume", published_tick=self.published.value) - begin
 
-    def clock(self):
+    def clock(self, camera_hz):
         paused_ns, frame = 0, 1
         start = self.sample(0)
         while not self.stop.is_set():
-            step_ns, sample_ns = deadlines(self.tick, frame)
+            step_ns, sample_ns = deadlines(self.tick, frame, camera_hz=camera_hz)
             delay = (start + paused_ns + min(step_ns, sample_ns) - time.monotonic_ns()) / 1e9
             if delay > 0 and self.stop.wait(delay):
                 return
@@ -217,12 +217,12 @@ class Physics:
                     self.waypoint(elapsed)
 
 
-def run(load, directory, gripper, output, published, stop, commands):
+def run(load, directory, gripper, output, published, stop, commands, camera_hz):
     physics = Physics(load(directory), gripper, output, published, stop)
     worker = threading.Thread(target=physics.commands, args=(commands,), daemon=True)
     worker.start()
     try:
-        physics.clock()
+        physics.clock(camera_hz)
     finally:
         stop.set()
         with physics.lock:

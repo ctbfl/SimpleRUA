@@ -6,7 +6,7 @@ from pathlib import Path
 
 def serve(port, library):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from urllib.parse import urlsplit
+    from urllib.parse import unquote, urlsplit
 
     library = library.resolve()
 
@@ -37,6 +37,9 @@ def serve(port, library):
                 file = Path(__file__).with_name("index.html")
             else:
                 run, _, name = path[1:].partition("/")
+                run = unquote(run)
+                if not re.fullmatch(r"[\w-]+", run):
+                    return self.send_error(404)
                 base = library / run
                 if base not in albums():
                     return self.send_error(404)

@@ -5,6 +5,10 @@ import sapien
 from .robot import PHYSICS_HZ
 
 TOPDOWN_DEG = 10
+# Cartesian targets in the table frame, in metres. Shared by both Panda scenes.
+MAX_ABS_X, MAX_ABS_Y = 0.60, 0.35
+MIN_Z, MAX_Z = 0.012, 0.55
+XYZ_LIMITS_TEXT = f"|x|<={MAX_ABS_X:.2f}, |y|<={MAX_ABS_Y:.2f}, {MIN_Z}<=z<={MAX_Z}"
 JOINT_SPEED = np.array([2.175]*4 + [2.61]*3)  # rad/s, from panda_v3.urdf
 
 
@@ -33,8 +37,8 @@ class MotionPlanner:
 
     def tcp_goal(self, point):
         x, y, z = point[:3]
-        if not (-0.6 <= x <= 0.6 and -0.35 <= y <= 0.35 and 0.012 <= z <= 0.55):
-            raise ValueError("Expected |x|<=0.60, |y|<=0.35, 0.012<=z<=0.55 metres")
+        if not (abs(x) <= MAX_ABS_X and abs(y) <= MAX_ABS_Y and MIN_Z <= z <= MAX_Z):
+            raise ValueError(f"Expected {XYZ_LIMITS_TEXT} metres")
         if len(point) == 4:
             yaw = point[3]
             if not -180 <= yaw <= 180:

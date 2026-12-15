@@ -66,6 +66,7 @@ class Frame:
     paused_ns: int = 0               # Cumulative excluded duration on this clock
     wall_ns: int = field(default_factory=time.time_ns)
     mono_ns: int = field(default_factory=time.monotonic_ns)
+    gripper_gap_m: float | None = None  # Optional replay measurement, independent of state keys
 
 
 @dataclass(frozen=True)

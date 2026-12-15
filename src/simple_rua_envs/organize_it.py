@@ -12,7 +12,7 @@ from simple_rua.environment import Evaluation
 
 from . import ASSETS, DATA, TASKS
 from .panda.environment import Panda
-from .panda.robot import DEFAULT_GRIPPER, PHYSICS_HZ
+from .panda.robot import CAMERA_HZ, DEFAULT_GRIPPER, PHYSICS_HZ
 from .panda.scene import SceneObject, create_scene, create_table
 
 
@@ -113,5 +113,5 @@ class OrganizeIt(Panda):
         return Evaluation(reason="Visual review")
 
 
-def make(task_id=None, *, gripper=DEFAULT_GRIPPER):
-    return OrganizeIt(task_path(task_id or "oi_0777"), gripper)
+def make(task_id=None, *, gripper=DEFAULT_GRIPPER, camera_hz=CAMERA_HZ):
+    return OrganizeIt(task_path(task_id or "oi_0777"), gripper, camera_hz=camera_hz)

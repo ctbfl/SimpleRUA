@@ -76,7 +76,7 @@ class Bridge:
         Image.fromarray(rgb).save(self.root / "obs" / name, compress_level=1)
         self.log("observation", id=key, image=name, sampled_tick=sample.tick, sampled_ns=sample.mono_ns,
                  requested_ns=requested_ns, copied_ns=copied_ns, min_tick=end_tick)
-        return name, dict(sample.state, sampled_tick=sample.tick)
+        return name, sample
 
     def dispatch(self, key, tool, args, meta):
         if tool not in self.allowed:
@@ -99,9 +99,10 @@ class Bridge:
         if not isinstance(result, MotionResult):
             raise TypeError(f"{tool} must return a MotionResult")
         meta["step"] = result.step
-        name, state = self.observe(key, result.end_tick, result.step)
-        state.update(step=result.step, motion=result.motion, waypoint=result.waypoint)
-        return dict(data=state, image="obs/" + name)
+        name, sample = self.observe(key, result.end_tick, result.step)
+        feedback = dict(state=sample.state, sampled_tick=sample.tick, step=result.step,
+                        motion=result.motion, waypoint=result.waypoint)
+        return dict(data=feedback, image="obs/" + name)
 
     def call(self, tool, args):
         key = next(self.ids)

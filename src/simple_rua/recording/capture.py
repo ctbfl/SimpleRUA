@@ -1,6 +1,8 @@
 """Record the environment's public camera and verbatim evaluation stream."""
 import json
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import asdict
 from fractions import Fraction
@@ -39,11 +41,14 @@ class Recorder(ExitStack):
             self.stream = stream
             self.converter = av.video.reformatter.VideoReformatter()
             self.movie.start_encoding()
+            # Keep RGB references bounded even for high-resolution cameras.
+            self.capacity = max(1, min(16, (64 << 20) // self.spec.start.nbytes))
+            self.pending = deque()
+            self.encoder = stack.enter_context(ThreadPoolExecutor(1, thread_name_prefix="video"))
             self.enter_context(stack.pop_all())
         return self
 
     def append(self, sample, publish):
-        import av
         if self.origin is None:
             self.origin = sample.mono_ns
         pts = (sample.mono_ns - self.origin - sample.paused_ns + 500) // 1000
@@ -70,25 +75,39 @@ class Recorder(ExitStack):
             self.evaluation = asdict(sample.evaluation)
             write_line(self.reports, {**self.current, **self.evaluation})
 
-        if sample.rgb is not None:
-            image = av.VideoFrame.from_ndarray(sample.rgb, format="rgb24")
-            self.frame = self.converter.reformat(image, format=self.stream.pix_fmt)
-        self.frame.pts, self.frame.time_base = pts, Fraction(1, 1_000_000)
-        for packet in self.stream.encode(self.frame):
-            self.movie.mux(packet)
         meta = dict(frame=self.count, pts_us=pts, published_ns=published_ns, source_frame=self.source,
                     rendered=sample.rgb is not None, tick=sample.tick, wall_ns=sample.wall_ns,
                     mono_ns=sample.mono_ns, paused_ns=sample.paused_ns)
         if self.count == 0:
             meta.update(fps=self.spec.fps, metadata=self.spec.metadata)
-        if sample.state.get("width") is not None:
-            meta["gap_mm"] = round(sample.state["width"] * 1000, 3)
-        write_line(self.index, meta)
+        if sample.gripper_gap_m is not None:
+            meta["gap_mm"] = round(sample.gripper_gap_m * 1000, 3)
+
+        # Surface worker errors promptly. On sustained overload, wait instead of dropping frames.
+        while self.pending and self.pending[0].done():
+            self.pending.popleft().result()
+        if len(self.pending) == self.capacity:
+            start = time.monotonic_ns()
+            self.pending.popleft().result()
+            meta["encoder_wait_ns"] = time.monotonic_ns() - start
+        self.pending.append(self.encoder.submit(self._encode, sample.rgb, meta))
         self.count += 1
+
+    def _encode(self, rgb, meta):
+        import av
+        if rgb is not None:
+            image = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+            self.frame = self.converter.reformat(image, format=self.stream.pix_fmt)
+        self.frame.pts, self.frame.time_base = meta["pts_us"], Fraction(1, 1_000_000)
+        for packet in self.stream.encode(self.frame):
+            self.movie.mux(packet)
+        write_line(self.index, meta)
 
     def finish(self, status, code):
         if not self.count:
             raise ValueError("No frames recorded")
+        for future in self.pending:
+            future.result()
         for packet in self.stream.encode():
             self.movie.mux(packet)
         # Agent exit and environment outcome are independent, even on failure.

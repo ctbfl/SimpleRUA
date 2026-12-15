@@ -2,6 +2,7 @@
 import bisect
 import json
 import subprocess
+import sys
 import tempfile
 import textwrap
 from datetime import datetime
@@ -78,28 +79,31 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         wall = datetime.fromtimestamp((wall_ms + ms - at) / 1000)
         label(n, b, 1010, 43, wall.strftime("%H:%M:%S.%f")[:11], 39, white, mono, True)
         label(n, b, 1544, 43, fmt(ms), 34, mint, mono, True)
-        if stamps:
-            gap = d["gap"][max(0, bisect.bisect_right(stamps, ms)-1)][1]
+        if stamps and ms >= stamps[0]:
+            gap = d["gap"][bisect.bisect_right(stamps, ms)-1][1]
             if gap != previous:
                 changes.append((n, gap))
                 previous = gap
         if n % 5 == 0 or n == count:
             box(0, 86, max(1, round(1920*n/count)), 6, mint, n, end if n==count else min(n+5, count))
-    if stamps:
-        label(0, end, 878, 1035, "Finger gap", 28, grey)
+    if changes:
+        label(changes[0][0], end, 878, 1035, "Finger gap", 28, grey)
         for a, b, gap in intervals(changes, end):
             label(a, b, 1168, 1036, f"{gap:.1f} mm", 33, white, mono, True, 6)
 
     if d.get("goal", True):
         label(0, end, 1232, 126, "Goal", 31, bold=True)
+        for i, text in enumerate(textwrap.wrap(d.get("instruction", ""), 57, max_lines=3, placeholder="…")):
+            label(0, end, 1232, 354+i*23, text, 21, white, mono)
     else:
         label(0, end, 1232, 126, "Task", 31, bold=True)
         for i, text in enumerate(textwrap.wrap(d["instruction"], 23, max_lines=8, placeholder="…")):
             label(0, end, 1232, 175+i*29, text, 24, white, mono)
     reports = [(index(e["ms"]), e) for e in d.get("evaluations", [])]
     for a, b, report in intervals(reports, end):
-        state = {True: "Yes", False: "No", None: "Unscored"}[report["success"]]
-        values = [f"Success {state}", *[f"{k} {v}" for k, v in report["metrics"].items()]]
+        values = [f"{k} {v}" for k, v in report["metrics"].items()]
+        if report["success"] is not None:
+            values.insert(0, "Success Yes" if report["success"] else "Success No")
         if report.get("reason"):
             values.append(report["reason"])
         for j, text in enumerate(textwrap.wrap("   ".join(values), 52, max_lines=2, placeholder="…")):
@@ -159,21 +163,22 @@ def export(run, dest, d):
     count = (d["duration"] * d["fps"] + 999) // 1000
     end = count + 5 * fps
     subtitles(d, tmp / "overlay.ass", count, end)
+    goal = d.get("goal", True)
+    height = 180 if goal and d.get("instruction") else 240
 
     def scale(source, name):
         subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-vf",
-                        "scale=320:240:force_original_aspect_ratio=decrease:flags=lanczos,"
-                        "pad=320:240:(ow-iw)/2:(oh-ih)/2:color=0x09131E,setsar=1",
+                        f"scale=320:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                        f"pad=320:{height}:(ow-iw)/2:(oh-ih)/2:color=0x09131E,setsar=1",
                         "-pix_fmt", "rgb24", "-frames:v", "1", tmp / name], check=True)
 
-    goal = d.get("goal", True)
     if goal:
         scale(run / "obs/goal.png", "goal.png")
     with (tmp / "images.ffconcat").open("w") as f:
         print("ffconcat version 1.0", file=f)
         views = [((v["ms"] * d["fps"] + 999) // 1000, v["file"]) for v in d["views"]]
         for a, b, name in intervals(views, end):
-            source = dest if name.startswith("view-") else run / "obs"
+            source = run / "video/replay" if name.startswith("view-") else run / "obs"
             scale(source / name, f"{a}.png")
             print(f"file {a}.png\noption framerate {fps}\nduration {(b-a)/fps:.9f}", file=f)
 
@@ -199,7 +204,7 @@ def export(run, dest, d):
     (tmp / "2x.mp4").replace(dest / "2x.mp4")
 
 
-def build(run):
+def build(run, *, require_mp4=True):
     run = run.resolve()
     dest = run / "video/replay"
     dest.mkdir(exist_ok=True)
@@ -207,10 +212,20 @@ def build(run):
     with tempfile.TemporaryDirectory(dir=dest) as folder:
         tmp = Path(folder)
         data = prepare(run, tmp)
-        export(run, tmp, data)
         for asset in tmp.glob("view-*.png"):
             asset.replace(dest / asset.name)
-        (tmp / "2x.mp4").replace(dest / "2x.mp4")
         (tmp / "index.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
         (tmp / "index.json").replace(dest / "index.json")
+        # A failed optional encode must leave the web replay and any prior MP4 intact.
+        error = dest / "export-error.txt"
+        try:
+            export(run, tmp, data)
+            (tmp / "2x.mp4").replace(dest / "2x.mp4")
+        except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+            error.write_text(f"{type(exc).__name__}: {exc}\n")
+            if require_mp4:
+                raise
+            print(f"2× MP4 export failed for {run}: {exc}. Web replay is available.", file=sys.stderr)
+            return
+        error.unlink(missing_ok=True)
     print(dest / "2x.mp4", flush=True)

@@ -6,7 +6,7 @@ import sapien
 
 from .. import TASKS
 from ..panda.environment import Panda
-from ..panda.robot import DEFAULT_GRIPPER, PHYSICS_HZ
+from ..panda.robot import CAMERA_HZ, DEFAULT_GRIPPER, PHYSICS_HZ
 from ..panda.scene import SceneObject, create_scene, create_table
 from .score import CubeScore
 
@@ -42,7 +42,7 @@ class PickPlace(Panda):
         return self.score.update(sample, seconds)
 
 
-def make(task_id=None, *, gripper=DEFAULT_GRIPPER):
+def make(task_id=None, *, gripper=DEFAULT_GRIPPER, camera_hz=CAMERA_HZ):
     if task_id not in (None, "toy_pick_place"):
         raise ValueError(f"Unknown pick_place task: {task_id!r}")
-    return PickPlace(TASKS / "toy_pick_place", gripper)
+    return PickPlace(TASKS / "toy_pick_place", gripper, camera_hz=camera_hz)

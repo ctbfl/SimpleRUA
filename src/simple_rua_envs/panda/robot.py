@@ -12,7 +12,8 @@ DEFAULT_GRIPPER = "linear140"
 GRIPPERS = {"linear140": 0.14, "panda80": 0.08}  # Maximum total gap in metres.
 HOME = np.r_[[0.68, -0.4, 0, -2, 0, 1.6, np.pi / 4], np.full(2, GRIPPERS[DEFAULT_GRIPPER] / 2)]
 WIDTH, HEIGHT = 960, 720  # Preserve the 4:3 field of view.
-PHYSICS_HZ, CAMERA_HZ = 250, 60
+PHYSICS_HZ = 250
+CAMERA_HZ = 30
 RT_SAMPLES, RT_DEPTH = 4, 3
 
 

@@ -20,12 +20,14 @@ yield Frame(tick, rgb, public_state, report, step=step, moving=moving)
 
 | Field | Meaning |
 | --- | --- |
-| `success` | The environment's current judgement, true, false or null for unscored |
+| `success` | True or false for a pass/fail judgement. Leave null for a score-only task or no verdict |
 | `metrics` | Environment-defined values shown on the replay timeline |
 | `terminated` | An explicit request from the environment to end the episode |
 | `reason` | An optional explanation supplied by the environment |
 
 A successful frame can be followed by an unsuccessful one. Only `terminated=True` requests an early stop. The runner also ends the episode when the agent exits or the operator stops the run. The last report survives an agent error. Inspect `status` and `exit_code` separately from `success`. Status can be `finished`, `agent_error`, `environment_terminated` or `interrupted`. An abrupt machine or process failure can leave partial files.
+
+Replay shows the supplied metrics and reason independently of the verdict. An environment can request human review with `Evaluation(reason="Visual review")`.
 
 Run folders are created under `output/` or the directory chosen with `--output`. Follow complete JSON lines as they are published, with `RUN` set to the printed run directory.
 
@@ -45,9 +47,17 @@ Each record adds the task ID, tick, epoch nanoseconds, task and paused seconds, 
 
 The first camera sample establishes task time zero. Video PTS equals elapsed monotonic time minus accumulated pauses, rounded to microseconds. The wall clock continues through a pause. At playback the wall clock jumps forward while the task timeline stays continuous. Agent inference, tools and motion all count.
 
-The bundled Panda backend steps physics at 250 Hz and samples the camera at 60 Hz. It renders when motion, contact or scene changes warrant it and periodically refreshes static pixels. Three outstanding samples freeze physics. The backend emits `camera.pause` with `pending` and a matching `camera.resume` at the same tick. The interval is added to subsequent frames' `paused_ns`. An environment that never pauses can leave this field at zero.
+To pause, emit a pair such as `Event("operator.pause", tick, {"reason": "Calibration"})` and `Event("operator.resume", tick)` at the same tick. Add the difference between the two events' `mono_ns` values to all subsequent frames' cumulative `paused_ns`. Pauses cannot overlap. A matching `.stop` or `.timeout` can close a pause at shutdown. Environments that never pause can leave `paused_ns` at zero.
 
-The bridge publishes each latest RGB frame and measured state before encoding. A motion callback waits for a pixel source at or after the motion end tick. The recorder validates monotonically increasing timestamps, and export checks video PTS, observation ticks, source frames and evaluation timestamps.
+The bundled Panda environments run physics and joint control at **250 Hz**. The camera defaults to **30 Hz**. Its samples feed the agent's latest observation, the environment's evaluation reports and the original recording. The 2× MP4 plays those samples at 60 fps. Three outstanding camera samples pause physics until the queue drains. The backend emits `camera.pause` and `camera.resume`. The diagnostics field `pending` is optional.
+
+Set `camera_hz` per run to change camera sampling and recording together. It accepts integers from 1 to 250. Each sample needs a distinct physics tick. The physics timestep stays at 4 ms. Third-party environments supply their own rate through `TaskSpec.fps`.
+
+```sh
+simple-rua run --env pick_place --config '{"camera_hz":60}'
+```
+
+The bridge publishes the latest RGB and state before encoding. A motion callback waits for pixels from at or after the motion end tick. A single background encoder processes frames in order. It buffers up to 16 frames, reduced for large RGB arrays to fit a 64 MiB budget with a minimum of one frame. At capacity the recorder waits for a slot and records `encoder_wait_ns` in the frame index. This wait counts as task time unless the environment explicitly pauses. Replay checks video PTS, observation ticks, pixel sources and evaluation timestamps.
 
 | Artifact | Contents |
 | --- | --- |
@@ -67,7 +77,7 @@ simple-rua replay --root output
 simple-rua export "$RUN"
 ```
 
-The web viewer runs on the Python standard library. Export also uses FFmpeg and ffprobe. Both work offline. Older Panda and Codex traces remain readable. Review private data before sharing logs or agent-provided images.
+The web viewer runs on the Python standard library. The runner publishes the web replay before exporting the 2× MP4. Without ffprobe, the runner verifies video timestamps with PyAV. If the automatic MP4 encode fails, the web replay remains available and `video/replay/export-error.txt` records the error. Retry with `simple-rua export "$RUN"` after fixing FFmpeg. Explicit exports report failure through the exit code. Both commands work offline and can read older Panda and Codex traces. Review private data before sharing logs or agent-provided images.
 
 ## Tests and assets
 

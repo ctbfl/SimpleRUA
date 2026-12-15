@@ -3,12 +3,14 @@ import base64
 import json
 import re
 import subprocess
+import sys
 from itertools import pairwise
 from statistics import median, quantiles
 
+from simple_rua.environment import MOTIONS as ROBOT_MOTIONS
 from simple_rua.recording.clock import task_clock
 
-MOTIONS = {"move_j", "move_l", "move_xyzyaw", "gripper", "move_eef", "move_joint"}
+MOTIONS = {*ROBOT_MOTIONS, "move_eef", "move_joint"}  # Include archived tools.
 
 
 def rows(path):
@@ -39,16 +41,32 @@ def describe(name, args):
             "get_robot_state": "Read arm state", "move_joint": "Set joint angles"}.get(name, "")
 
 
+def packet_times(video):
+    """Check actual packet timestamps even on recording hosts without the FFmpeg CLI."""
+    try:
+        probe = subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+            "-of", "csv=p=0", video], text=True)
+    except FileNotFoundError:
+        import av
+        print("ffprobe unavailable. Verifying video timestamps with PyAV.", file=sys.stderr)
+        with av.open(str(video)) as movie:
+            for packet in movie.demux(video=0):
+                if packet.size:
+                    yield round(packet.pts * packet.time_base * 1_000_000)
+    else:
+        for stamp in probe.splitlines():
+            yield round(float(stamp) * 1e6)
+
+
 def frames(run):
     """Read the measured video timeline. Older recordings kept joint data separately."""
-    probe = subprocess.check_output([
-        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
-        "-of", "csv=p=0", run / "video/scene.mp4"], text=True)
+    stamps = packet_times(run / "video/scene.mp4")
     old = rows(run / "trace/frames.jsonl") if (run / "trace/frames.jsonl").is_file() else None
     result = []
-    for i, (stamp, sample) in enumerate(zip(probe.splitlines(), rows(run / "video/frames.jsonl"), strict=True)):
+    for i, (stamp, sample) in enumerate(zip(stamps, rows(run / "video/frames.jsonl"), strict=True)):
         pts = sample["pts_us"]
-        if (sample["frame"] != i or abs(round(float(stamp)*1e6) - pts) > 1 or
+        if (sample["frame"] != i or abs(stamp - pts) > 1 or
                 (i and pts <= result[-1]["pts_us"]) or (not i and pts != 0)):
             raise ValueError(f"Video index mismatch at frame {i}")
         if "source_frame" in sample:
@@ -137,6 +155,8 @@ def session(trace, dest, events, task_ns):
     for event in events:
         ms = round(task_ns(event["mono_ns"]) / 1e6)
         kind = event["event"]
+        if event.get("source") == "environment" and kind != "motion.begin":
+            continue
         if kind == "message":
             notes.append(dict(ms=ms, text=event["text"], final=event.get("phase") == "final_answer"))
         elif kind == "tool.begin":
@@ -149,10 +169,11 @@ def session(trace, dest, events, task_ns):
         elif kind == "motion.begin":
             # The control socket serializes requests. Link when motion starts
             # even if a terminal report cancels the call before its callback.
-            active = [c for c in by_id.values() if c["name"] == event["tool"]]
+            motion = event.get("data", event)
+            active = [c for c in by_id.values() if c["name"] == motion["tool"]]
             if len(active) != 1:
-                raise ValueError(f"Expected one active {event['tool']} at step {event['step']}")
-            active[0]["step"] = event["step"]
+                raise ValueError(f"Expected one active {motion['tool']} at step {motion['step']}")
+            active[0]["step"] = motion["step"]
         elif kind == "tool.end":
             call = by_id.pop(event["id"])
             call.update(done=ms, failed="error" in event)
@@ -202,7 +223,7 @@ def prepare(run, dest):
         calls, notes, views = session(trace, dest, events, task_ns)
     else:
         source, calls, notes, views = legacy(trace, dest, events, task_ns)
-    motions = []
+    motions, messages = [], []
     # Codex timestamps reflect receipt on stdout, which can lag the physical start.
     # Before callbacks carried step numbers the server executed one motion at a time.
     indexed = {c["step"]: c for c in calls if "step" in c}
@@ -212,34 +233,45 @@ def prepare(run, dest):
         e.setdefault("source", "panda")
         ms = round(task_ns(e["mono_ns"]) / 1e6)
         e.update(t_ms=ms, seq=seq)
+        if e["source"] == "environment":
+            # Version 2 stored these fields directly on the event.
+            payload = e.get("data", e)
+            if e["event"] == "message" and isinstance(payload.get("text"), str):
+                messages.append(dict(ms=ms, text=payload["text"]))
+            if not e["event"].startswith("motion."):
+                continue
+        else:
+            payload = e
         if e["event"] == "motion.begin":
-            step = e["step"]
+            step = payload["step"]
             call = indexed.get(step) or next(unnumbered, None)
             if call is None or step != len(motions) + 1:
                 raise ValueError(f"Cannot match motion #{step} to a tool call")
             call["step"] = step
-            points = e.get("points")
+            points = payload.get("points")
             motions.append(dict(ms=ms, step=step, name=call["name"], target=call["detail"]))
         if e["event"] == "motion.waypoint":
-            if not motions or motions[-1]["step"] != e["step"]:
-                raise ValueError(f"Unmatched waypoint at step {e['step']}")
+            if not motions or motions[-1]["step"] != payload["step"]:
+                raise ValueError(f"Unmatched waypoint at step {payload['step']}")
             m = motions[-1]
             if m["name"] == "gripper":
                 continue
             segments = m.setdefault("segments", [])
-            if not points or e["index"] != len(segments) + 1 or e["index"] > len(points):
-                raise ValueError(f"Invalid waypoint index at step {e['step']}")
-            label = f"{e['index']}/{len(points)}"
+            index = payload["index"]
+            if not points or index != len(segments) + 1 or index > len(points):
+                raise ValueError(f"Invalid waypoint index at step {payload['step']}")
+            label = f"{index}/{len(points)}"
             if m["name"] != "move_j":
-                point = points[e["index"]-1]
+                point = points[index-1]
                 label += "  " + " ".join(f"{float(v)*1000:.0f}" for v in point[:3]) + " mm"
                 if m["name"] == "move_xyzyaw":
                     label += f" {float(point[3]):g}°"
             segments.append(dict(ms=segments[-1]["end"] if segments else m["ms"], end=ms, target=label))
         if e["event"] == "motion.end":
-            if not motions or motions[-1]["step"] != e["step"]:
-                raise ValueError(f"Unmatched motion end #{e['step']}")
-            motions[-1].update(end=ms, status=e["motion"] if "motion" in e else e["measured"]["motion"])
+            if not motions or motions[-1]["step"] != payload["step"]:
+                raise ValueError(f"Unmatched motion end #{payload['step']}")
+            status_text = payload["motion"] if "motion" in payload else payload["measured"]["motion"]
+            motions[-1].update(end=ms, status=status_text)
         if e["event"] == "observation":
             name = e["image"]
             if name.startswith("look-") or (modern and name.startswith("step-")):
@@ -260,7 +292,7 @@ def prepare(run, dest):
     complete = (status["status"] in {"finished", "environment_terminated"} if modern
                 else status.get("code") == 0)
     data = dict(run=run.name, agent=source, start=start, duration=duration, fps=fps, complete=complete,
-                calls=calls, notes=notes, motions=motions, views=views, pauses=pauses,
+                calls=calls, notes=notes, messages=messages, motions=motions, views=views, pauses=pauses,
                 gap=[[round(s["pts_us"]/1000), max(0, round(s["gap_mm"], 1))]
                      for s in samples if "gap_mm" in s])
     if modern:
@@ -271,7 +303,7 @@ def prepare(run, dest):
         data["result"] = json.loads(result.read_text())
     if "published_ns" in samples[0]:
         by_tick = {s["tick"]: s for s in samples}
-        observations = [e for e in events if e["event"] == "observation"]
+        observations = [e for e in events if e["event"] == "observation" and e["source"] != "environment"]
         for e in observations:
             sample = by_tick.get(e["sampled_tick"])
             if (sample is None or sample["mono_ns"] != e["sampled_ns"]
@@ -286,7 +318,9 @@ def prepare(run, dest):
             return dict(count=len(ms), median=round(median(ms), 2), p99=round(p99, 2), max=round(max(ms), 2))
 
         data["timing_ms"] = dict(
-            camera_pause=stats(p["duration_ms"] * 1_000_000 for p in pauses),
+            task_pause=stats(p["duration_ms"] * 1_000_000 for p in pauses),
+            camera_pause=stats(p["duration_ms"] * 1_000_000 for p in pauses if p["kind"] == "camera"),
+            encoder_wait=stats(s["encoder_wait_ns"] for s in samples if "encoder_wait_ns" in s),
             task_frame_interval=stats((b["pts_us"] - a["pts_us"]) * 1000 for a, b in pairwise(samples)),
             frame_interval=stats(b["mono_ns"] - a["mono_ns"] for a, b in pairwise(samples)),
             publish_interval=stats(b["published_ns"] - a["published_ns"] for a, b in pairwise(samples)),

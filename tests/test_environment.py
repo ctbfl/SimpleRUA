@@ -1,4 +1,5 @@
 """An external, CPU-only benchmark exercises the actual CLI, MCP and video codecs."""
+import asyncio
 import importlib.util
 import json
 import os
@@ -6,12 +7,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from simple_rua.agents.codex import codex_command
+from simple_rua.environment import Evaluation, Event, Frame, MotionResult
 from simple_rua.recording.capture import Recorder
+from simple_rua.replay.export import build, subtitles
+from simple_rua.runner import run_episode
+from simple_rua.tools.bridge import Bridge
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 RUNTIME = all(importlib.util.find_spec(k) for k in ("numpy", "PIL", "av", "mcp"))
@@ -21,11 +29,17 @@ def read(path):
     return json.loads(path.read_text())
 
 
+async def handle_stall(call, update):
+    await call("get_robot_state")
+    result = await call("move_j", points=[[0, 1]])
+    if json.loads(result.content[0].text)["motion"] == "stalled":
+        await call("observe")
+
+
 @unittest.skipUnless(RUNTIME, "install simple-rua[run]")
 class EnvironmentTests(unittest.TestCase):
     def test_external_task_has_no_fixed_goal_or_tool_set(self):
         from examples.planar_arm import make
-        from simple_rua.tools.bridge import Bridge
         env = make()
         bridge = Bridge(Path("."), env, lambda *a, **kw: None, shell=True)
         self.assertEqual(bridge.allowed, {"run", "view_image", "get_robot_state", "observe", "move_j"})
@@ -39,7 +53,6 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_environment_owns_the_result_even_on_agent_error(self):
         from examples.planar_arm import make
-        from simple_rua.environment import Evaluation, Frame
         env = make()
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -53,6 +66,121 @@ class EnvironmentTests(unittest.TestCase):
             self.assertTrue(result["success"])
             self.assertEqual(result["metrics"], {"custom": 8})
             self.assertEqual(result["exit_code"], 3)
+
+    def test_motion_feedback_preserves_all_public_fields(self):
+        from examples.planar_arm import make
+        from simple_rua.agents import scripted
+        env = make()
+        env.spec = replace(env.spec, fps=1)
+        measurements = dict(step=17, motion="rotor", waypoint="A", sampled_tick=8001, state="ready")
+        replies = {}
+
+        def execute(tool, arguments):
+            if tool == "get_robot_state":
+                return {"motion": "stalled"}
+            bridge.publish(Frame(8, env.spec.start, measurements))
+            return MotionResult(1, 7, "stalled")
+
+        def log(event, **fields):
+            if event == "tool.end":
+                replies[fields["tool"]] = fields["result"]
+
+        env.execute = execute
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "obs").mkdir()
+            (root / "trace").mkdir()
+            bridge = Bridge(root, env, log, shell=False)
+            with bridge.serve(), patch.dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)):
+                asyncio.run(scripted.main(str(root), __name__ + ":handle_stall", *bridge.allowed))
+            self.assertEqual(list(replies), ["get_robot_state", "move_j", "observe"])
+            reply = replies["move_j"]
+            self.assertEqual(reply["data"], dict(step=1, motion="stalled", waypoint=1,
+                                                sampled_tick=8, state=measurements))
+            self.assertTrue((root / reply["image"]).is_file())
+
+    def test_slow_encoder_does_not_block_the_next_observation(self):
+        from examples.planar_arm import make
+        spec = make().spec
+        started, release = threading.Event(), threading.Event()
+        seen = []
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "trace").mkdir()
+            (root / "video").mkdir()
+            with Recorder(root, spec) as recorder:
+                convert = recorder.converter.reformat
+
+                def slow(*args, **kwargs):
+                    started.set()
+                    if not release.wait(3):
+                        raise TimeoutError("Encoder blocked the observation thread")
+                    return convert(*args, **kwargs)
+
+                with patch.object(recorder, "converter") as converter:
+                    converter.reformat.side_effect = slow
+                    try:
+                        recorder.append(Frame(0, spec.start, {"width": "640px"}), seen.append)
+                        self.assertTrue(started.wait(2))
+                        recorder.append(Frame(1, None, {"width": 640}), seen.append)
+                        self.assertEqual([s.tick for s in seen], [0, 1])
+                    finally:
+                        release.set()
+                    recorder.append(Frame(2, None, {}, gripper_gap_m=.03), seen.append)
+                    recorder.finish("finished", 0)
+            rows = [json.loads(line) for line in (root / "video/frames.jsonl").read_text().splitlines()]
+            self.assertEqual([r.get("gap_mm") for r in rows], [None, None, 30])
+            self.assertEqual([r["source_frame"] for r in rows], [0, 0, 0])
+
+    def test_encoder_errors_reach_the_caller(self):
+        from examples.planar_arm import make
+        spec = make().spec
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "trace").mkdir()
+            (root / "video").mkdir()
+            with Recorder(root, spec) as recorder, patch.object(recorder, "_encode", side_effect=OSError("disk full")):
+                recorder.append(Frame(0, spec.start, {}), lambda s: None)
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    recorder.finish("finished", 0)
+            self.assertFalse((root / "result.json").exists())
+
+    def test_web_replay_survives_export_failure_and_keeps_environment_events_separate(self):
+        from examples.planar_arm import make
+        env = make()
+        env.spec = replace(env.spec, goal=env.spec.start, instruction="Keep the latch closed.")
+        payload = dict(source="usb", event="agent.start", tick=999, wall_ns=123)
+
+        def stream(stop):
+            yield Event("sensor.ready", 0, payload)
+            yield Event("message", 0, {"text": "Sensor ready"})
+            yield Event("tool.begin", 0, {})
+            yield Event("observation", 0, {})
+            yield Frame(0, env.spec.start, {"width": 640}, Evaluation(metrics={"score": 10}, terminated=True))
+
+        env.stream = stream
+        with tempfile.TemporaryDirectory() as folder, patch("simple_rua.replay.export.export",
+                                                            side_effect=RuntimeError("encoder unavailable")):
+            with patch.dict(os.environ, PATH=folder):
+                run = run_episode(env, output=folder)
+            replay = run / "video/replay"
+            data = read(replay / "index.json")
+            self.assertEqual(data["result"], read(run / "result.json"))
+            self.assertEqual(data["result"]["metrics"], {"score": 10})
+            self.assertFalse(data["notes"] or data["calls"] or data["gap"])
+            self.assertEqual(data["messages"], [dict(ms=0, text="Sensor ready")])
+            self.assertNotIn("usb", json.dumps(data))
+            first = json.loads((run / "trace/session.jsonl").read_text().splitlines()[0])
+            self.assertEqual((first["source"], first["tick"], first["data"]), ("environment", 0, payload))
+            self.assertFalse((replay / "2x.mp4").exists())
+            self.assertIn("encoder unavailable", (replay / "export-error.txt").read_text())
+            with self.assertRaisesRegex(RuntimeError, "encoder unavailable"):
+                build(run)
+            path = run / "subtitles.ass"
+            subtitles(data, path, 1, 20)
+            self.assertIn(env.spec.instruction, path.read_text())
+            self.assertIn("score 10", path.read_text())
+            self.assertNotIn("Unscored", path.read_text())
 
     def test_deadline_during_motion_keeps_the_original_step(self):
         from simple_rua.replay.index import session
@@ -69,7 +197,6 @@ class EnvironmentTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs FFmpeg")
     def test_environment_timeout_is_distinct_from_success(self):
         from examples.planar_arm import make
-        from simple_rua.runner import run_episode
         with tempfile.TemporaryDirectory() as folder:
             root = run_episode(make(timeout_s=.8), output=folder)
             result = read(root / "result.json")

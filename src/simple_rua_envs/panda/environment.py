@@ -7,6 +7,7 @@ import sapien
 from simple_rua.environment import Event, Frame, TaskSpec
 
 from . import physics
+from .motion import TOPDOWN_DEG, XYZ_LIMITS_TEXT
 from .robot import (
     CAMERA_HZ,
     GRIPPERS,
@@ -25,11 +26,11 @@ def instructions(gripper):
         "Panda with seven revolute joints. Coordinates are metres relative to the table centre, "
         "x right, y away, z up. Use ordered absolute waypoints. move_j takes seven joint radians. "
         "move_l takes [x,y,z,qw,qx,qy,qz]. move_xyzyaw takes [x,y,z,yaw_degrees] and requires "
-        "tilt_deg <= 10 on entry. Yaw is CCW about +z in [-180,180]. At yaw 0, top-down is "
+        f"tilt_deg <= {TOPDOWN_DEG} on entry. Yaw is CCW about +z in [-180,180]. At yaw 0, top-down is "
         "quat_wxyz=[0,1,0,0] with jaws opening along y. "
         f"The {gripper} gripper takes a total gap from 0 to {GRIPPERS[gripper]} m. {geometry}"
         "Allow clearance for both fingers and the palm. All xyz targets in metres have "
-        "|x|<=0.60, |y|<=0.35, 0.012<=z<=0.55. No automatic lift or obstacle avoidance. "
+        f"{XYZ_LIMITS_TEXT}. No automatic lift or obstacle avoidance. "
         "Specify every waypoint yourself. Motion completion does not guarantee a grasp."
     )
 
@@ -45,9 +46,11 @@ class Panda:
     policy = None
     process = None
 
-    def __init__(self, directory, gripper):
+    def __init__(self, directory, gripper, *, camera_hz=CAMERA_HZ):
         if gripper not in GRIPPERS:
             raise ValueError(f"Expected one of {tuple(GRIPPERS)}, got {gripper!r}")
+        if type(camera_hz) is not int or not 1 <= camera_hz <= PHYSICS_HZ:
+            raise ValueError(f"camera_hz must be an integer from 1 to {PHYSICS_HZ}")
         self.directory, self.gripper = directory, gripper
         self.scene = self.load(directory)
         self.arm, self.camera = attach(self.scene, gripper, camera=True)
@@ -56,9 +59,10 @@ class Panda:
         self.arrange_goal(self.scene)
         goal = observe(self.scene.scene, self.camera)
         self.spec = TaskSpec(directory.name, self.instruction, instructions(gripper), start,
-                             CAMERA_HZ, goal, policy=self.policy,
+                             camera_hz, goal, policy=self.policy,
                              metadata=dict(gripper=gripper, max_width=GRIPPERS[gripper],
-                                           physics_hz=PHYSICS_HZ, rt_samples=RT_SAMPLES, rt_depth=RT_DEPTH))
+                                           physics_hz=PHYSICS_HZ, camera_hz=camera_hz,
+                                           rt_samples=RT_SAMPLES, rt_depth=RT_DEPTH))
 
     def execute(self, tool, arguments):
         self.commands.send((tool, arguments))
@@ -76,11 +80,12 @@ class Panda:
         self.commands, worker = ctx.Pipe()
         published = ctx.Value("q", -1)
         self.process = ctx.Process(target=physics.run, daemon=True, args=(
-            self.load, self.directory, self.gripper, output, published, self.shutdown, worker))
+            self.load, self.directory, self.gripper, output, published, self.shutdown, worker, self.spec.fps))
         self.process.start()
         output.close()
         worker.close()
         previous = activity = zero = last_render = None
+        refresh_frames = max(1, self.spec.fps // 4)
         n = 0
         while True:
             if stop.is_set():
@@ -103,7 +108,7 @@ class Panda:
             now = (row["step"], row["moving"], state["left_contact"], state["right_contact"])
             key = np.array(row["q"] + [v for pose in row["poses"].values() for v in pose])
             rgb = None
-            if previous is None or now != activity or n - last_render >= CAMERA_HZ // 4 or moved(key, previous):
+            if previous is None or now != activity or n - last_render >= refresh_frames or moved(key, previous):
                 self.arm.qpos = key[:9]
                 for name, p in row["poses"].items():
                     self.scene.objects[name].entity.set_pose(sapien.Pose(p[:3], p[3:]))
@@ -113,7 +118,7 @@ class Panda:
             evaluation = self.evaluate(row, seconds)
             published.value = row["tick"]
             yield Frame(row["tick"], rgb, state, evaluation, row["step"], row["moving"],
-                        row["paused_ns"], row["wall_ns"], row["mono_ns"])
+                        row["paused_ns"], row["wall_ns"], row["mono_ns"], gripper_gap_m=state["width"])
             n += 1
 
     def close(self):

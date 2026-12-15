@@ -3,7 +3,12 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import threading
 import unittest
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import urlopen
 
 from simple_rua.recording.clock import task_clock
 from simple_rua_envs import ASSETS, BUNDLED, DATA, TASKS
@@ -41,6 +46,38 @@ assert not {'sapien', 'cv2', 'simple_rua_envs', 'mcp', 'av', 'numpy'} & sys.modu
         with self.assertRaises(ValueError):
             task_clock(events[:1], 100)
 
+    def test_pauses_are_not_specific_to_camera_queues(self):
+        def event(kind, t, **data):
+            return dict(event=kind, source="environment", tick=1, mono_ns=t, wall_ns=t, data=data)
+
+        events = [event("operator.pause", 300, reason="Calibration"), event("operator.resume", 900),
+                  event("camera.pause", 950), event("camera.resume", 1000)]
+        clock, pauses = task_clock(events, 100)
+        self.assertEqual([clock(i) for i in (300, 800, 900, 950, 1050)], [200, 200, 200, 250, 300])
+        self.assertEqual([p["kind"] for p in pauses], ["operator", "camera"])
+        self.assertEqual(pauses[0]["reason"], "Calibration")
+        with self.assertRaises(ValueError):
+            task_clock([events[0], events[-1]], 100)
+        with self.assertRaises(ValueError):
+            task_clock(events[:1], 100)
+
+    def test_web_viewer_can_open_a_unicode_run_without_an_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder) / "中文任务"
+            replay = run / "video/replay"
+            replay.mkdir(parents=True)
+            (replay / "index.json").write_text('{"complete":true}')
+            cmd = [sys.executable, "-B", "-m", "simple_rua.cli", "replay", "--root", folder, "--port", "0"]
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as server:
+                try:
+                    base = server.stdout.readline().strip()
+                    with urlopen(base + "runs", timeout=5) as response:
+                        self.assertEqual(json.load(response), [run.name])
+                    with urlopen(base + quote(run.name) + "/index.json", timeout=5) as response:
+                        self.assertTrue(json.load(response)["complete"])
+                finally:
+                    server.terminate()
+
     def test_success_requires_lift_release_and_settling(self):
         spec = json.loads((TASKS / "toy_pick_place/task.json").read_text())
         scorer = CubeScore(spec)
@@ -62,6 +99,31 @@ assert not {'sapien', 'cv2', 'simple_rua_envs', 'mcp', 'av', 'numpy'} & sys.modu
 
 @unittest.skipUnless(os.environ.get("SIMPLE_RUA_GPU_TESTS") == "1", "requires a GPU and simulator")
 class SimulationTests(unittest.TestCase):
+    def test_camera_rate_does_not_change_physics(self):
+        from simple_rua.environment import Frame
+        from simple_rua_envs.pick_place.env import make
+
+        for invalid in (0, 30.5, True, 251):
+            with self.assertRaisesRegex(ValueError, "camera_hz"):
+                make(camera_hz=invalid)
+
+        for config, hz in (({}, 30), ({"camera_hz": 60}, 60)):
+            with self.subTest(hz=hz):
+                env = make(**config)
+                stop = threading.Event()
+                ticks = []
+                try:
+                    self.assertEqual(env.spec.fps, hz)
+                    self.assertAlmostEqual(env.scene.scene.get_timestep(), 1 / 250)
+                    for row in env.stream(stop):
+                        if isinstance(row, Frame):
+                            ticks.append(row.tick)
+                            if len(ticks) == 7:
+                                stop.set()
+                finally:
+                    env.close()
+                self.assertEqual(ticks[:7], [i * 250 // hz for i in range(7)])
+
     def test_gripper_motion_and_render(self):
         import numpy as np
 
@@ -69,11 +131,13 @@ class SimulationTests(unittest.TestCase):
         from simple_rua_envs.panda.motion import MotionPlanner
         from simple_rua_envs.panda.physics import deadlines
         from simple_rua_envs.panda.robot import GRIPPERS
-        self.assertEqual(deadlines(249, 60), (10**9, 10**9))
+        self.assertEqual(deadlines(249, 30), (10**9, 10**9))
+        self.assertEqual(deadlines(249, 60, camera_hz=60), (10**9, 10**9))
         for task in BUNDLED:
             poses = []
             for grip, width in GRIPPERS.items():
                 env = builtin(None, task)[1](task, gripper=grip)
+                self.assertEqual(env.spec.fps, 30)
                 arm = env.arm
                 self.assertEqual(env.spec.start.shape, (720, 960, 3))
                 self.assertFalse(np.array_equal(env.spec.start, env.spec.goal))
