@@ -11,3 +11,8 @@
 # Python caches
 __pycache__/
 *.py[cod]
+
+# Build products
+/dist/
+/build/
+*.egg-info/

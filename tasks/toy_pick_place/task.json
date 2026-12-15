@@ -1,0 +1,8 @@
+{
+  "table": {"length": 1.2, "width": 0.7, "height": 0.74, "thickness": 0.05},
+  "size": 0.04,
+  "start_xy": [-0.13, 0.04],
+  "goal_xy": [0.13, 0.04],
+  "tolerance_m": 0.015,
+  "settle_s": 0.5
+}

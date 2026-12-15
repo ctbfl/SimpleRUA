@@ -1,0 +1,266 @@
+{
+  "version": 2,
+  "scenario": "vanity_table",
+  "scene_id": "008",
+  "arrangement": "messy",
+  "template": "skincare_bottles",
+  "constraint_template": "full_vanity_reset",
+  "user_prompt": "I'm going to do my daily skincare and makeup. (Me: near side, center.)",
+  "table": {
+    "length": 1.2,
+    "width": 0.7,
+    "height": 0.74,
+    "thickness": 0.05
+  },
+  "table_texture": "Wood048",
+  "wall_texture": null,
+  "manifest": [
+    {
+      "slot": "mirror-1-1",
+      "role": "mirror",
+      "asset_id": "objaverse:glb:mirror:2"
+    },
+    {
+      "slot": "perfume-1-1",
+      "role": "perfume",
+      "asset_id": "objaverse:glb:perfume:0"
+    },
+    {
+      "slot": "perfume-2-1",
+      "role": "perfume",
+      "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61"
+    },
+    {
+      "slot": "skincare_bottle-1-1",
+      "role": "skincare_bottle",
+      "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61"
+    },
+    {
+      "slot": "skincare_bottle-2-1",
+      "role": "skincare_bottle",
+      "asset_id": "sketchfab:glb:dove_pump_bottle:unknownspace_18c4461bd0494b65b2abadb713bbf5a9"
+    },
+    {
+      "slot": "skincare_bottle-3-1",
+      "role": "skincare_bottle",
+      "asset_id": "sketchfab:glb:body_lotion_bottle:shubham_1c7ec0ca4bf94a1bba6f3323226e9d33"
+    },
+    {
+      "slot": "perfume-3-1",
+      "role": "perfume",
+      "asset_id": "objaverse:glb:perfume:3"
+    }
+  ],
+  "items": [
+    {
+      "slot": "mirror-1-1",
+      "asset_id": "objaverse:glb:mirror:2",
+      "transform": [
+        [
+          -0.10639595985412598,
+          0.9943237900733948,
+          -0.00020249564840923995,
+          0.46284663677215576
+        ],
+        [
+          -0.9943237900733948,
+          -0.10639595985412598,
+          -9.391198545927182e-05,
+          0.13705240190029144
+        ],
+        [
+          -0.00011492364865262061,
+          0.0001913543965201825,
+          1.0,
+          0.7448651790618896
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "slot": "perfume-1-1",
+      "asset_id": "objaverse:glb:perfume:0",
+      "transform": [
+        [
+          -0.8913860321044922,
+          -0.4532453417778015,
+          -1.0572493010840844e-05,
+          0.09566885232925415
+        ],
+        [
+          0.4532453417778015,
+          -0.8913860321044922,
+          -1.0213893801847007e-06,
+          -0.16309939324855804
+        ],
+        [
+          -8.961230378190521e-06,
+          -5.702384896721924e-06,
+          1.0,
+          0.796935498714447
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "slot": "perfume-2-1",
+      "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61",
+      "transform": [
+        [
+          -0.14044201374053955,
+          -0.9900730848312378,
+          -0.005640370771288872,
+          -0.3688049018383026
+        ],
+        [
+          0.9900658130645752,
+          -0.140397310256958,
+          -0.0076578217558562756,
+          0.26014095544815063
+        ],
+        [
+          0.006789909675717354,
+          -0.006659815553575754,
+          0.9999547600746155,
+          0.7398834228515625
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "slot": "skincare_bottle-1-1",
+      "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61",
+      "transform": [
+        [
+          -0.19998133182525635,
+          0.9797995686531067,
+          -0.00034474857966415584,
+          -0.1913728564977646
+        ],
+        [
+          -0.9797995686531067,
+          -0.1999812126159668,
+          0.0004435841110534966,
+          0.029095591977238655
+        ],
+        [
+          0.0003656802873592824,
+          0.0004264931194484234,
+          0.9999998211860657,
+          0.7400063276290894
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "slot": "skincare_bottle-2-1",
+      "asset_id": "sketchfab:glb:dove_pump_bottle:unknownspace_18c4461bd0494b65b2abadb713bbf5a9",
+      "transform": [
+        [
+          0.8863903284072876,
+          0.46292737126350403,
+          0.003232925198972225,
+          0.16236062347888947
+        ],
+        [
+          -0.46289804577827454,
+          0.8863834738731384,
+          -0.007051367312669754,
+          -0.1437561959028244
+        ],
+        [
+          -0.006129882298409939,
+          0.004753748886287212,
+          0.9999698996543884,
+          0.7399073839187622
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "slot": "skincare_bottle-3-1",
+      "asset_id": "sketchfab:glb:body_lotion_bottle:shubham_1c7ec0ca4bf94a1bba6f3323226e9d33",
+      "transform": [
+        [
+          -0.4664069414138794,
+          -0.8845702409744263,
+          7.024126534815878e-05,
+          -0.07727532833814621
+        ],
+        [
+          0.8845702409744263,
+          -0.4664069414138794,
+          3.515777279972099e-05,
+          0.12136323750019073
+        ],
+        [
+          1.661490387050435e-06,
+          7.853115675970912e-05,
+          1.0,
+          0.739998996257782
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "slot": "perfume-3-1",
+      "asset_id": "objaverse:glb:perfume:3",
+      "transform": [
+        [
+          -0.9139240980148315,
+          -0.4058859050273895,
+          6.716852112731431e-06,
+          0.37629175186157227
+        ],
+        [
+          0.4058859050273895,
+          -0.9139240980148315,
+          -1.8606764569994994e-05,
+          0.016660768538713455
+        ],
+        [
+          1.3690913874597754e-05,
+          -1.427889037586283e-05,
+          1.0,
+          0.7420574426651001
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    }
+  ]
+}

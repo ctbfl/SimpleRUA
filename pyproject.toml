@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "simple-rua"
+version = "0.1.0.dev0"
+description = "A simple Robot Use Agent: four motion primitives, real-time rollout and full replay"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+run = ["numpy==1.26.4", "Pillow>=10,<14", "mcp==1.30.0", "av==15.1.0"]
+sim = [
+  "numpy==1.26.4", "sapien==3.0.2", "opencv-python==4.11.0.86",
+  "Pillow>=10,<14", "mcp==1.30.0", "av==15.1.0"
+]
+
+[project.scripts]
+simple-rua = "simple_rua.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simple_rua", "src/simple_rua_envs"]
+
+[tool.hatch.build.targets.wheel.force-include]
+assets = "simple_rua_envs/data/assets"
+tasks = "simple_rua_envs/data/tasks"
+"THIRD_PARTY_NOTICES.md" = "simple_rua_envs/data/THIRD_PARTY_NOTICES.md"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tasks", "assets", "examples", "scripts", "tests", "docs", "README.md", "THIRD_PARTY_NOTICES.md"]

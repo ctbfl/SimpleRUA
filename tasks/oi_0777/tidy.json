@@ -1,0 +1,266 @@
+{
+ "version": 2,
+ "scenario": "vanity_table",
+ "scene_id": "008",
+ "arrangement": "tidy",
+ "template": "skincare_bottles",
+ "constraint_template": "full_vanity_reset",
+ "user_prompt": "I'm going to do my daily skincare and makeup. (Me: near side, center.)",
+ "table": {
+  "length": 1.2,
+  "width": 0.7,
+  "height": 0.74,
+  "thickness": 0.05
+ },
+ "table_texture": "Wood048",
+ "wall_texture": null,
+ "manifest": [
+  {
+   "slot": "mirror-1-1",
+   "role": "mirror",
+   "asset_id": "objaverse:glb:mirror:2"
+  },
+  {
+   "slot": "perfume-1-1",
+   "role": "perfume",
+   "asset_id": "objaverse:glb:perfume:0"
+  },
+  {
+   "slot": "perfume-2-1",
+   "role": "perfume",
+   "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61"
+  },
+  {
+   "slot": "skincare_bottle-1-1",
+   "role": "skincare_bottle",
+   "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61"
+  },
+  {
+   "slot": "skincare_bottle-2-1",
+   "role": "skincare_bottle",
+   "asset_id": "sketchfab:glb:dove_pump_bottle:unknownspace_18c4461bd0494b65b2abadb713bbf5a9"
+  },
+  {
+   "slot": "skincare_bottle-3-1",
+   "role": "skincare_bottle",
+   "asset_id": "sketchfab:glb:body_lotion_bottle:shubham_1c7ec0ca4bf94a1bba6f3323226e9d33"
+  },
+  {
+   "slot": "perfume-3-1",
+   "role": "perfume",
+   "asset_id": "objaverse:glb:perfume:3"
+  }
+ ],
+ "items": [
+  {
+   "slot": "mirror-1-1",
+   "asset_id": "objaverse:glb:mirror:2",
+   "transform": [
+    [
+     0.9999976509632357,
+     -0.002167501663739439,
+     -2.1326794966758473e-06,
+     -0.010924162343144417
+    ],
+    [
+     0.0021675016666607904,
+     0.9999976509645673,
+     1.3684468608682878e-06,
+     0.12146779894828796
+    ],
+    [
+     2.1297083760884718e-06,
+     -1.3730662326997997e-06,
+     0.9999999999967895,
+     0.7448542714118958
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "slot": "perfume-1-1",
+   "asset_id": "objaverse:glb:perfume:0",
+   "transform": [
+    [
+     1.0,
+     -3.6804135561396834e-06,
+     1.432097633369267e-05,
+     0.001201143371872604
+    ],
+    [
+     3.6804417504754383e-06,
+     1.0,
+     -1.9669266748678638e-06,
+     -0.058799635618925095
+    ],
+    [
+     -1.4320969057735056e-05,
+     1.9669794255605666e-06,
+     1.0,
+     0.796935498714447
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "slot": "perfume-2-1",
+   "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61",
+   "transform": [
+    [
+     1.0,
+     -2.4285500330734067e-05,
+     4.810455357073806e-05,
+     -0.17580080032348633
+    ],
+    [
+     2.4260620193672366e-05,
+     0.9999998807907104,
+     0.0005171157536096871,
+     -0.058800145983695984
+    ],
+    [
+     -4.811710459762253e-05,
+     -0.0005171145894564688,
+     0.9999998807907104,
+     0.7400058507919312
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "slot": "skincare_bottle-1-1",
+   "asset_id": "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61",
+   "transform": [
+    [
+     1.0,
+     3.854535407299409e-06,
+     -2.616709934954997e-05,
+     3.6323694985185284e-07
+    ],
+    [
+     -3.856825514958473e-06,
+     1.0,
+     -8.75196565175429e-05,
+     -0.16555023193359375
+    ],
+    [
+     2.6166761017520912e-05,
+     8.75197583809495e-05,
+     1.0,
+     0.7400012016296387
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "slot": "skincare_bottle-2-1",
+   "asset_id": "sketchfab:glb:dove_pump_bottle:unknownspace_18c4461bd0494b65b2abadb713bbf5a9",
+   "transform": [
+    [
+     0.999995768070221,
+     -0.00015834314399398863,
+     -0.0029091769829392433,
+     0.19920501112937927
+    ],
+    [
+     0.00013641826808452606,
+     0.9999716281890869,
+     -0.007535110227763653,
+     -0.16554789245128632
+    ],
+    [
+     0.0029102875851094723,
+     0.00753468181937933,
+     0.9999673962593079,
+     0.7398832440376282
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "slot": "skincare_bottle-3-1",
+   "asset_id": "sketchfab:glb:body_lotion_bottle:shubham_1c7ec0ca4bf94a1bba6f3323226e9d33",
+   "transform": [
+    [
+     1.0,
+     3.3715946301526856e-07,
+     6.841684080427513e-05,
+     -0.17999693751335144
+    ],
+    [
+     -3.281228941887093e-07,
+     1.0,
+     -0.00013208118616603315,
+     -0.1655530035495758
+    ],
+    [
+     -6.841688446002081e-05,
+     0.0001320811570622027,
+     1.0,
+     0.7399988770484924
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "slot": "perfume-3-1",
+   "asset_id": "objaverse:glb:perfume:3",
+   "transform": [
+    [
+     1.0,
+     -1.090616478904849e-05,
+     -3.33744719682727e-05,
+     0.20039936900138855
+    ],
+    [
+     1.0906299394264352e-05,
+     1.0,
+     4.052933491038857e-06,
+     -0.058799855411052704
+    ],
+    [
+     3.3374428312527016e-05,
+     -4.053297288919566e-06,
+     1.0,
+     0.7420575022697449
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  }
+ ]
+}

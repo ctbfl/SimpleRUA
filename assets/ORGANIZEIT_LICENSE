@@ -1,0 +1,24 @@
+OrganizeIt Dataset
+
+The original annotations, task descriptions, prompts, and scene arrangements
+of OrganizeIt, along with the authors' original selection and arrangement of
+the dataset, are licensed under the Creative Commons Attribution 4.0
+International License (CC BY 4.0).
+
+License terms
+https://creativecommons.org/licenses/by/4.0/legalcode.en
+
+Suggested attribution
+OrganizeIt Dataset, OrganizeIt authors, CC BY 4.0
+https://huggingface.co/datasets/JunshanHuang/OrganizeIt-Dataset
+
+When sharing this material, give appropriate credit, link to the license,
+and indicate any changes.
+
+This license covers only the rights held by the OrganizeIt authors.
+Third-party assets, textures, and their derivatives retain their respective
+upstream terms. Those terms may also apply to content shown in rendered
+images. OrganizeIt adds no restrictions to third-party assets.
+
+See asset_licenses.csv, metadata/table_textures.csv, and NOTICES.md for
+source credits and applicable terms.

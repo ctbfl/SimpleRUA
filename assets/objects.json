@@ -1,0 +1,354 @@
+{
+  "objaverse:glb:mirror:2": {
+    "visual": "objects/objaverse_glb_mirror_2/visual.glb",
+    "collision": "objects/objaverse_glb_mirror_2/collision.obj",
+    "scale": [
+      0.9709400950380283,
+      0.9709400950380283,
+      0.9709400950380283
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ],
+    "physics": {
+      "source": "default",
+      "mass": 0.05,
+      "friction": 1.2,
+      "restitution": 0.0
+    }
+  },
+  "objaverse:glb:perfume:0": {
+    "visual": "objects/objaverse_glb_perfume_0/visual.glb",
+    "collision": "objects/objaverse_glb_perfume_0/collision.obj",
+    "scale": [
+      0.02156651263531966,
+      0.02156651263531966,
+      0.02156651263531966
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ],
+    "physics": {
+      "source": "default",
+      "mass": 0.05,
+      "friction": 1.2,
+      "restitution": 0.0
+    }
+  },
+  "objaverse:glb:perfume:3": {
+    "visual": "objects/objaverse_glb_perfume_3/visual.glb",
+    "collision": "objects/objaverse_glb_perfume_3/collision.obj",
+    "scale": [
+      0.05522899310785922,
+      0.05522899310785922,
+      0.05522899310785922
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ],
+    "physics": {
+      "source": "default",
+      "mass": 0.05,
+      "friction": 1.2,
+      "restitution": 0.0
+    }
+  },
+  "objaverse:glb:table_lamp:2": {
+    "visual": "objects/objaverse_glb_table_lamp_2/visual.glb",
+    "collision": "objects/objaverse_glb_table_lamp_2/collision.obj",
+    "scale": [
+      0.0008620220072695289,
+      0.0008620220072695289,
+      0.0008620220072695289
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ],
+    "physics": {
+      "source": "default",
+      "mass": 0.05,
+      "friction": 1.2,
+      "restitution": 0.0
+    }
+  },
+  "robotwin:glb:058_markpen:4": {
+    "visual": "objects/robotwin_glb_058_markpen_4/visual.glb",
+    "collision": "objects/robotwin_glb_058_markpen_4/collision.glb",
+    "scale": [
+      0.0744731973905989,
+      0.0744731973905989,
+      0.0744731973905989
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "physics": {
+      "source": "default",
+      "mass": 0.03,
+      "friction": 1.2,
+      "restitution": 0.0
+    }
+  },
+  "robotwin:glb:092_notebook:1": {
+    "visual": "objects/robotwin_glb_092_notebook_1/visual.glb",
+    "collision": "objects/robotwin_glb_092_notebook_1/collision.glb",
+    "scale": [
+      0.1,
+      0.1,
+      0.1
+    ],
+    "stable_rotation": [
+      [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ],
+    "physics": {
+      "source": "default",
+      "mass": 0.03,
+      "friction": 1.2,
+      "restitution": 0.0
+    }
+  },
+  "robotwin:glb:092_notebook:2": {
+    "visual": "objects/robotwin_glb_092_notebook_2/visual.glb",
+    "collision": "objects/robotwin_glb_092_notebook_2/collision.glb",
+    "scale": [
+      0.1,
+      0.1,
+      0.1
+    ],
+    "stable_rotation": [
+      [
+        0.0,
+        0.0,
+        1.0
+      ],
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ]
+    ],
+    "physics": {
+      "source": "default",
+      "mass": 0.03,
+      "friction": 1.2,
+      "restitution": 0.0
+    }
+  },
+  "sketchfab:glb:bath_body_works_sw_fragrance:lzyassoul_099fb578bfe7415596c4453169849a61": {
+    "visual": "objects/sketchfab_glb_bath_body_works_sw_fragrance_lzyassoul_099fb578bfe7415596c4453169849a61/visual.glb",
+    "collision": "objects/sketchfab_glb_bath_body_works_sw_fragrance_lzyassoul_099fb578bfe7415596c4453169849a61/collision.obj",
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "physics": {
+      "source": "default_cosmetic",
+      "mass": 0.15,
+      "friction": 1.0,
+      "restitution": 0.0
+    }
+  },
+  "sketchfab:glb:body_lotion_bottle:shubham_1c7ec0ca4bf94a1bba6f3323226e9d33": {
+    "visual": "objects/sketchfab_glb_body_lotion_bottle_shubham_1c7ec0ca4bf94a1bba6f3323226e9d33/visual.glb",
+    "collision": "objects/sketchfab_glb_body_lotion_bottle_shubham_1c7ec0ca4bf94a1bba6f3323226e9d33/collision.obj",
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "physics": {
+      "source": "default_cosmetic",
+      "mass": 0.25,
+      "friction": 1.0,
+      "restitution": 0.0
+    }
+  },
+  "sketchfab:glb:dove_pump_bottle:unknownspace_18c4461bd0494b65b2abadb713bbf5a9": {
+    "visual": "objects/sketchfab_glb_dove_pump_bottle_unknownspace_18c4461bd0494b65b2abadb713bbf5a9/visual.glb",
+    "collision": "objects/sketchfab_glb_dove_pump_bottle_unknownspace_18c4461bd0494b65b2abadb713bbf5a9/collision.obj",
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "physics": {
+      "source": "default_cosmetic",
+      "mass": 0.2,
+      "friction": 1.0,
+      "restitution": 0.0
+    }
+  },
+  "sketchfab:glb:pen_holder:li_osh_06d79ffd2e254fff89a591d7a28666d5": {
+    "visual": "objects/sketchfab_glb_pen_holder_pen_holder_li_osh_06d79ffd2e254fff89a591d7a28666d5/visual.glb",
+    "collision": "objects/sketchfab_glb_pen_holder_pen_holder_li_osh_06d79ffd2e254fff89a591d7a28666d5/collision.obj",
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "stable_rotation": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "physics": {
+      "source": "default_rigid_object",
+      "mass": 0.2,
+      "friction": 1.0,
+      "restitution": 0.0
+    }
+  }
+}

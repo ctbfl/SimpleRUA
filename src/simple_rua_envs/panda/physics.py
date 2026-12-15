@@ -1,0 +1,230 @@
+"""Panda control and the real-time physics loop in a dedicated worker."""
+import threading
+import time
+from collections import deque
+
+import numpy as np
+
+from simple_rua.environment import Event, MotionResult
+
+from .motion import TOPDOWN_DEG, MotionPlanner, tilt_deg
+from .robot import CAMERA_HZ, GRIPPERS, HOME, PHYSICS_HZ, attach
+
+FINGER_SPEED = .2
+MAX_PENDING = 3
+CAMERA_TIMEOUT_NS = 5_000_000_000
+
+
+def deadlines(tick, frame, physics_hz=PHYSICS_HZ, camera_hz=CAMERA_HZ):
+    return ((tick + 1) * 1_000_000_000 // physics_hz, frame * 1_000_000_000 // camera_hz)
+
+
+class Physics:
+    def __init__(self, env, gripper, output, published, stop):
+        self.env, self.gripper = env, gripper
+        self.arm, _ = attach(env, gripper, camera=False)
+        self.tcp = self.arm.find_link_by_name("panda_hand_tcp")
+        self.origin = np.array([0, 0, env.table["height"]])
+        self.planner = MotionPlanner(self.arm, self.tcp, self.origin)
+        self.tick = self.step = 0
+        self.job = None
+        self.lock = threading.Condition()
+        self.pending = deque()
+        self.output, self.published, self.stop = output, published, stop
+
+    def mark(self, event, **data):
+        row = Event(event, self.tick, data)
+        self.output.send(row)
+        return row.mono_ns
+
+    def measure(self):
+        pose, q = self.tcp.entity_pose, self.arm.qpos
+        # Ignore nearby pairs without a contact impulse.
+        touching = {b.entity.name for c in self.env.scene.get_contacts()
+                    if any(p.impulse @ p.impulse > 1e-12 for p in c.points) for b in c.bodies}
+        axis = pose.to_transformation_matrix()[:2, 0]
+        return dict(xyz=(pose.p - self.origin).round(5).tolist(),
+                    quat_wxyz=pose.q.astype(float).round(7).tolist(),
+                    tilt_deg=round(tilt_deg(pose), 3),
+                    yaw_deg=round(float(np.degrees(np.arctan2(axis[1], axis[0]))), 2),
+                    joints=q[:7].astype(float).round(7).tolist(),
+                    joint_limits=self.planner.limits.tolist(),
+                    gripper=self.gripper, max_width=GRIPPERS[self.gripper],
+                    width=round(float(q[7:].sum()), 5),
+                    left_contact="panda_leftfinger" in touching,
+                    right_contact="panda_rightfinger" in touching)
+
+    def solve_ik(self, x, y, z, yaw=None, quat_wxyz=None):
+        if (yaw is None) == (quat_wxyz is None) or (quat_wxyz is not None and len(quat_wxyz) != 4):
+            raise ValueError("Provide either yaw or a four-component quat_wxyz")
+        goal = self.planner.tcp_goal([x, y, z, yaw] if yaw is not None else [x, y, z, *quat_wxyz])
+        with self.lock:
+            current, base = self.arm.qpos.copy(), self.arm.pose
+        seed = HOME.copy()
+        seed[7:] = current[7:]
+        seed[0] = np.arctan2(x - base.p[0], base.p[1] - y)
+        if yaw is not None:
+            seed[6] = (seed[0] - np.pi/4 - np.deg2rad(yaw) + np.pi) % (2*np.pi) - np.pi
+        for initial in (current, seed):
+            q = self.planner.pose_ik(base.inv() * goal, initial)
+            if q is not None:
+                return {"joints": q[:7].round(7).tolist()}
+        raise ValueError("No valid IK for the requested pose. Try a different orientation or position.")
+
+    def drive(self, tool, args):
+        with self.lock:
+            if self.job is not None:
+                raise RuntimeError("Motion already in progress")
+            current, pose, base = self.arm.qpos.copy(), self.tcp.entity_pose, self.arm.pose
+        # Validate every point off the physics lock before submitting the first one.
+        begin = time.monotonic_ns()
+        if tool == "gripper":
+            width = args["width"]
+            if not 0 <= width <= GRIPPERS[self.gripper]:
+                raise ValueError(f"Expected a gap in [0, {GRIPPERS[self.gripper]}] m for {self.gripper}")
+            points = [[width]]
+            delta = width / 2 - current[7:]
+            n = max(100, int(np.ceil(1.5 * np.max(np.abs(delta)) * PHYSICS_HZ / FINGER_SPEED)))
+            t = np.arange(1, n+1)[:, None] / n
+            path = current[7:] + delta * t*t*(3-2*t)
+            ends, joints, velocity = [len(path)], self.arm.active_joints[7:], np.zeros_like(path)
+        else:
+            points = args["points"]
+            path, ends = self.planner.plan(tool, points, current, pose, base)
+            joints = self.arm.active_joints[:7]
+            velocity = np.diff(path, axis=0, prepend=current[None, :7]) * PHYSICS_HZ
+            velocity[np.array(ends)-1] = 0
+        plan_ms = (time.monotonic_ns() - begin) / 1e6
+        if len(path) / PHYSICS_HZ >= 89:
+            raise ValueError("Trajectory exceeds the 90 s tool timeout. Split the waypoint list.")
+        with self.lock:
+            if self.stop.is_set():
+                raise RuntimeError("Physics clock stopped")
+            if tool == "move_xyzyaw" and tilt_deg(self.tcp.entity_pose) > TOPDOWN_DEG:
+                raise ValueError("TCP left the top-down range during planning. No motion submitted.")
+            if np.max(np.abs(self.arm.qpos[:7] - current[:7])) > .01:
+                raise RuntimeError("Arm moved during planning. Check the state and retry.")
+            self.step += 1
+            self.job = req = dict(start=self.tick, path=path, velocity=velocity, ends=ends,
+                                  index=0, joints=joints, tool=tool)
+            self.mark("motion.begin", step=self.step, tool=tool, points=points, end_offsets=ends,
+                      plan_ms=round(plan_ms, 4))
+            self.lock.wait_for(lambda: "result" in req or self.stop.is_set(),
+                               timeout=30 + len(path) / PHYSICS_HZ)
+            if "result" not in req:
+                raise TimeoutError(f"Physics clock stopped during motion {self.step} at tick {self.tick}")
+            return req["result"]
+
+    def commands(self, connection):
+        """Serialize planning. The clock runs even when no client is connected."""
+        try:
+            while not self.stop.is_set():
+                if not connection.poll(.1):
+                    continue
+                tool, args = connection.recv()
+                try:
+                    if tool == "get_robot_state":
+                        with self.lock:
+                            result = self.measure()
+                    elif tool == "solve_ik":
+                        result = self.solve_ik(**args)
+                    else:
+                        result = self.drive(tool, args)
+                except (ValueError, RuntimeError, TimeoutError) as error:
+                    connection.send(error)
+                else:
+                    connection.send(result)
+        finally:
+            self.stop.set()
+
+    def waypoint(self, elapsed):
+        job, arm = self.job, self.arm
+        i = job["index"]
+        end = job["ends"][i]
+        final = i + 1 == len(job["ends"])
+        gripping = job["tool"] == "gripper"
+        error = 0 if gripping else np.max(np.abs(arm.qpos[:7] - job["path"][end-1]))
+        if final and elapsed-end < 75:
+            if gripping or error > .01 or np.max(np.abs(arm.qvel[:7])) > .04:
+                return
+        motion = "completed" if error <= .06 else "stalled"
+        measured = self.measure()
+        self.mark("motion.waypoint", step=self.step, index=i+1, measured=measured, motion=motion)
+        if motion == "stalled":
+            for joint, value in zip(job["joints"], arm.qpos[:7], strict=True):
+                joint.set_drive_target(value)
+                joint.set_drive_velocity_target(0)
+        elif not final:
+            job["index"] += 1
+            return
+        job["result"] = MotionResult(self.step, self.tick, motion, i+1)
+        self.mark("motion.end", step=self.step, measured={**measured, "motion": motion})
+        self.job = None
+        self.lock.notify_all()
+
+    def sample(self, paused_ns):
+        now = time.monotonic_ns()
+        state = self.measure()
+        self.output.send(dict(wall_ns=time.time_ns(), mono_ns=now, tick=self.tick,
+                              paused_ns=paused_ns, q=self.arm.qpos.tolist(), state=state,
+                              step=self.step, moving=self.job is not None,
+                              poses={k: obj.entity.pose.p.tolist() + obj.entity.pose.q.tolist()
+                                     for k, obj in self.env.objects.items()}))
+        self.pending.append(self.tick)
+        return now
+
+    def drain(self):
+        published = self.published.value
+        while self.pending and self.pending[0] <= published:
+            self.pending.popleft()
+        if len(self.pending) < MAX_PENDING:
+            return 0
+        begin = self.mark("camera.pause", pending=len(self.pending), published_tick=published)
+        while self.published.value < self.tick:
+            if self.stop.wait(.002):
+                return self.mark("camera.stop", published_tick=self.published.value) - begin
+            if time.monotonic_ns() - begin >= CAMERA_TIMEOUT_NS:
+                self.mark("camera.timeout")
+                raise TimeoutError(f"Camera failed to drain at tick {self.tick}")
+        return self.mark("camera.resume", published_tick=self.published.value) - begin
+
+    def clock(self):
+        paused_ns, frame = 0, 1
+        start = self.sample(0)
+        while not self.stop.is_set():
+            step_ns, sample_ns = deadlines(self.tick, frame)
+            delay = (start + paused_ns + min(step_ns, sample_ns) - time.monotonic_ns()) / 1e9
+            if delay > 0 and self.stop.wait(delay):
+                return
+            with self.lock:
+                if sample_ns < step_ns:
+                    self.sample(paused_ns)
+                    frame += 1
+                    paused_ns += self.drain()
+                    continue
+                job = self.job
+                if job:
+                    elapsed = self.tick + 1 - job["start"]
+                    if elapsed <= len(job["path"]):
+                        pos, vel = job["path"][elapsed-1], job["velocity"][elapsed-1]
+                        for joint, p, v in zip(job["joints"], pos, vel, strict=True):
+                            joint.set_drive_target(p)
+                            joint.set_drive_velocity_target(v)
+                self.arm.qf = self.arm.compute_passive_force()
+                self.env.scene.step()
+                self.tick += 1
+                if job and elapsed >= job["ends"][job["index"]]:
+                    self.waypoint(elapsed)
+
+
+def run(load, directory, gripper, output, published, stop, commands):
+    physics = Physics(load(directory), gripper, output, published, stop)
+    worker = threading.Thread(target=physics.commands, args=(commands,), daemon=True)
+    worker.start()
+    try:
+        physics.clock()
+    finally:
+        stop.set()
+        with physics.lock:
+            physics.lock.notify_all()
+        worker.join(timeout=1)

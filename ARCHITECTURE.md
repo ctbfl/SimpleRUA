@@ -1,3 +1,5 @@
+> 历史设计记录。当前 SimpleRUA 的入口、目录和接口见 [README](README.md) 和 [项目规划](docs/architecture.md)。下文保留早期版本的实验记录与当时的机器路径。
+
 # Panda CLI 与连续仿真的运行设计
 
 本设计面向 OrganizeIt 的 image-goal 实验。每次运行由一个独立的 runner 管理一个仿真世界、共享相机和一个 Codex 会话。一个 run 对应一次 rollout。仿真以 1 倍速推进。相机积压时暂停物理与任务计时，待画面追上后自动恢复。Astra 推理、写代码、等图片或遇到模型重试期间，物体仍然会滑动、下落，机械臂仍在执行轨迹或保持上一个目标。
@@ -19,6 +21,8 @@
 ```sh
 /home/hjs/Projects/image_goal_agentic/.venv/bin/python -B /home/hjs/Projects/image_goal_agentic/task.py
 ```
+
+默认使用自定义平行夹爪 `linear140`，最大开度 140 mm。加 `--gripper panda80` 可切回原装 80 mm 夹爪。生成图对、`--codex` 和 `--codex --detach` 都支持同一选项。每轮的起始图、目标图、物理进程和录像共用所选配置，夹爪型号与开度上限写入 `trace/invocation.json` 和 `trace/panda.jsonl` 的首条事件。原始 URDF 和网格保持不变。
 
 ### 使用回放
 
@@ -115,7 +119,7 @@ rollouts/<UTC时间>-<随机后缀>/
 
 ### 当前的 MCP 工具
 
-每次调用传入 `points` 二维数组。每行是一个绝对路点，只有一个路点时也用双层方括号。TCP 是两指指尖中心。原点在桌面中心，x 向右、y 向远处、z 向上，单位为米。位置范围为 |x| ≤ 0.60、|y| ≤ 0.35、0.012 ≤ z ≤ 0.55。
+三个手臂运动工具都接收 `points` 二维数组。每行是一个绝对路点，只有一个路点时也用双层方括号。TCP 是两指指尖中心。原点在桌面中心，x 向右、y 向远处、z 向上，单位为米。位置范围为 |x| ≤ 0.60、|y| ≤ 0.35、0.012 ≤ z ≤ 0.55。
 
 | 工具 | 每行的顺序 | 轨迹 |
 |---|---|---|
@@ -124,6 +128,10 @@ rollouts/<UTC时间>-<随机后缀>/
 | `move_xyzyaw` | `[x, y, z, yaw]`，角度制，范围 ±180° | 同样的直线规划，每个目标均朝下。yaw 绕 +z 逆时针为正，0° 时夹爪沿 y 轴张开 |
 
 `get_robot_state` 返回 `tilt_deg`，表示 TCP 的 +z 轴与竖直向下的夹角。`move_xyzyaw` 只允许从偏角不超过 10° 的姿态进入。超出时整条请求被拒绝，Agent 需要先用 `move_j` 或 `move_l` 调整姿态。朝下且 yaw 为 0° 的四元数是 `[0, 1, 0, 0]`。`solve_ik` 只计算单点关节解，姿态参数二选一，使用 `yaw` 或 `quat_wxyz`。
+
+两种夹爪沿用相同的 `panda_hand_tcp`，相对 `panda_hand` 沿 +z 偏移 103.4 mm，朝向一致。机械臂的正逆运动学与轨迹插值共用同一套实现。`linear140` 的掌部沿开合方向宽 178 mm，指垫各厚 10 mm。收窄开度能减少指尖扫过的范围，掌部仍需单独留出空间。
+
+`gripper(width)` 指定两指内侧的总间距，单位为米。每轮从全开开始，目标范围为 0 到 `max_width`，长行程按单指 0.2 m/s 的指令速度上限延长时间。`get_robot_state` 和动作回调返回 `gripper`、`max_width` 和实测 `width`。`left_contact` 与 `right_contact` 只统计有接触冲量的碰撞对，双指接触本身不能证明抓取稳定。
 
 例如，夹爪已在 (0.10, 0.08, 0.10) 朝下时，可以一次指定抬高、横移和下降。
 

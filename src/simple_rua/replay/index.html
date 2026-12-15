@@ -4,9 +4,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:,">
-<title>Panda Replay</title>
+<title>SimpleRUA Replay</title>
 <style>
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 :root{--bg:#0e1115;--panel:#171b21;--edge:#2d333a;--muted:#a2acb9;--fg:#f2f5f7;--mint:#5de2bc;--gold:#ffbd77;--mono:'DejaVu Sans Mono',monospace}
 body{background:var(--bg);color:var(--fg);margin:0;font:14px Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 .wrap{width:min(1640px,calc(133vh + 150px),calc(100% - 48px));margin:auto}
@@ -57,7 +57,15 @@ video{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;cursor:pointe
 #speed{padding:6px 9px;font:600 14px Inter,system-ui,sans-serif}
 #elapsed{margin-left:6px}
 aside{min-width:0;display:flex;gap:14px;flex-direction:column}
-.refs{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.refs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#task{padding:0 14px}
+#instruction{margin:0 0 10px;color:#dae1e9;font-size:13px;line-height:1.55;max-height:clamp(102px,15vh,182px);overflow:auto;overflow-wrap:anywhere}
+#evaluation{padding:10px 15px;flex-shrink:0;max-height:114px;overflow:auto}
+#evaluation .row{color:#a9cdfc;font-size:13px}
+#verdict{color:var(--fg);font:12px var(--mono)}
+#metrics{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted)}
+#metrics span{overflow-wrap:anywhere;padding-top:5px}
+#metrics b{color:var(--fg);font:12px var(--mono);margin-left:6px}
 .ref{overflow:hidden;border:1px solid var(--edge);background:var(--panel);border-radius:11px}
 .ref:hover{border-color:var(--mint)}.ref img{width:100%;height:clamp(112px,16vh,192px);display:block;object-fit:contain;background:#0a0c10}
 .label{height:39px;font-size:13px;justify-content:space-between;padding:0 13px;gap:4px;font-weight:550}
@@ -109,7 +117,7 @@ dialog .row{padding:6px 14px}
 }
 </style>
 <header><div class="wrap bar">
- <div class="brand"><svg class="logo" viewBox="0 0 32 32"><path d="M3 28h19M6 28v-5l6-2 5 2v5M10 21l-4-8 11-9 9 9-4 4-6-6-4 4 3 6M25 14l4 4v4m-7-5-1 4 3 3"/><circle cx="9" cy="13" r="2.5" fill="#0e1115"/></svg>Panda Replay</div>
+ <div class="brand"><svg class="logo" viewBox="0 0 32 32"><path d="M3 28h19M6 28v-5l6-2 5 2v5M10 21l-4-8 11-9 9 9-4 4-6-6-4 4 3 6M25 14l4 4v4m-7-5-1 4 3 3"/><circle cx="9" cy="13" r="2.5" fill="#0e1115"/></svg>SimpleRUA Replay</div>
  <select id="runs" aria-label="Recorded run"></select>
  <span class="spacer"></span><span id="status"></span>
  <a id="download" class="btn" download><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Download 2× MP4</a>
@@ -118,10 +126,10 @@ dialog .row{padding:6px 14px}
 <main class="wrap">
  <section id="player" class="panel">
   <div class="stage">
-   <video id="video" playsinline muted preload="auto" aria-label="Recorded Panda camera"></video>
+   <video id="video" playsinline muted preload="auto" aria-label="Recorded environment camera"></video>
    <div class="clock num"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg><span id="clock"></span><span id="timezone"></span></div>
   </div>
-  <div class="info"><span id="action"></span><span id="target" class="num" title="TCP target: X Y Z in millimeters, yaw in degrees"></span><span class="spacer"></span><span class="muted">Finger gap</span><span id="width" class="num"></span></div>
+  <div class="info"><span id="action"></span><span id="target" class="num" title="TCP target: X Y Z in millimeters, yaw in degrees"></span><span class="spacer"></span><span id="gapLabel" class="muted">Finger gap</span><span id="width" class="num"></span></div>
   <div class="transport">
    <div class="track"><div id="ticks"></div><div class="rail"><div id="progress"></div></div><input type="range" id="seek" aria-label="Seek through the recording" min="0" step="1" value="0"></div>
    <div class="controls">
@@ -137,10 +145,15 @@ dialog .row{padding:6px 14px}
  <aside>
   <div class="refs">
    <button class="ref" id="goalButton"><span class="label">Goal image<svg viewBox="0 0 24 24"><path d="M14 4h6v6M4 14v6h6M20 4l-6 6M4 20l6-6"/></svg></span><img id="goal" alt="Reference arrangement"></button>
+   <div class="panel" id="task" hidden><div class="label">Task</div><p id="instruction"></p></div>
    <button class="ref" id="viewButton"><span class="label"><span id="viewLabel"></span><span class="num" id="viewTime"></span></span><img id="view" alt="Latest inspected image or observation"></button>
   </div>
+  <div class="panel" id="evaluation" hidden>
+   <div class="row">Environment evaluation<span class="spacer"></span><span id="verdict"></span></div>
+   <div id="metrics"></div>
+  </div>
   <div class="panel notes">
-   <div class="row"><svg viewBox="0 0 24 24"><path d="M21 14a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3zM7 8h10M7 12h6"/></svg><span id="noteLabel">Codex update</span>
+   <div class="row"><svg viewBox="0 0 24 24"><path d="M21 14a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3zM7 8h10M7 12h6"/></svg><span id="noteLabel">Agent update</span>
     <span class="spacer"></span><button id="noteTime" title="Jump to this message"></button>
     <div class="buttons"><button id="prevNote" class="icon" title="Previous update"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button><button id="nextNote" class="icon" title="Next update"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></div>
    </div>
@@ -171,7 +184,7 @@ function latest(arr,ms,key=x=>x.ms) {
   while(lo<hi){const mid=(lo+hi)>>1; if(key(arr[mid])<=ms)lo=mid+1;else hi=mid}
   return lo-1;
 }
-let d, base, events=[], shown=[], filter='all', active=-2, view=-1, note=-2, follow=true, frame;
+let d, base, events=[], shown=[], filter='all', active=-2, view=-1, note=-2, report=-2, follow=true, frame;
 const now=()=>v.ended ? d.duration : Math.round(v.currentTime*1000);
 function jump(ms) {
   if(!d)return;
@@ -230,7 +243,27 @@ function update() {
   $('action').textContent=m?'#'+pad(m.step)+' '+m.name+' · '+(t>=m.end?m.status:v.ended?'interrupted':'moving'):'Arm idle';
   const target=m?.segments ? m.segments[latest(m.segments,t)].target : m?.target;
   $('target').textContent=m?.name==='move_eef'?'XYZ  '+target.replace(/mm\s+/, 'mm   Yaw '):target||'';
-  $('width').textContent=d.gap[Math.max(0,latest(d.gap,t,x=>x[0]))][1].toFixed(1)+' mm';
+  if(d.gap.length)$('width').textContent=d.gap[Math.max(0,latest(d.gap,t,x=>x[0]))][1].toFixed(1)+' mm';
+  const r=latest(d.evaluations,t);
+  if(r!==report){
+    report=r;
+    const item=d.evaluations[r];
+    $('evaluation').hidden=!item;
+    if(item){
+      $('verdict').textContent=item.success===null?'Unscored':item.success?'Success · yes':'Success · no';
+      const metrics=$('metrics');
+      metrics.replaceChildren();
+      for(const [name,value] of Object.entries(item.metrics)){
+        const span=document.createElement('span'), b=document.createElement('b');
+        b.textContent=typeof value==='string'?value:JSON.stringify(value);
+        span.append(name,b);metrics.append(span);
+      }
+      if(item.reason){
+        const reason=document.createElement('span');
+        reason.textContent=item.reason;metrics.append(reason);
+      }
+    }
+  }
   const a=latest(d.views,t), n=latest(d.notes,t), i=latest(shown,t);
   if(a!==view){
     view=a;const entry=d.views[a];
@@ -240,7 +273,7 @@ function update() {
   }
   if(n!==note) {
     note=n;const e=d.notes[n];
-    $('noteLabel').textContent=e?.final?'Codex report':'Codex update';
+    $('noteLabel').textContent=e?.final?'Agent report':'Agent update';
     $('note').textContent=e?.text || (d.notes.length?'First update at '+time(d.notes[0].ms):'No public updates recorded.');
     $('note').classList.toggle('empty',!e);
     $('note').scrollTop=0;
@@ -299,17 +332,25 @@ async function loadRun(id,at=0) {
   v.pause();
   const path='/'+id+'/', data=await get(path+'index.json');
   if(id!==$('runs').value)return;
-  base=path;d=data;view=-1;note=-2;
-  d.pauses ??= [];
-  $('goal').src=base+'goal.png';
-  $('status').textContent=d.complete?'Finished':'Interrupted';
+  base=path;d=data;view=-1;note=-2;report=-2;
+  d.pauses ??= [];d.evaluations ??= [];d.gap ??= [];
+  const goal=d.goal!==false;
+  $('goalButton').hidden=!goal;$('task').hidden=goal;
+  if(goal)$('goal').src=base+'goal.png';
+  else $('goal').removeAttribute('src');
+  $('instruction').textContent=d.instruction||'';
+  $('gapLabel').hidden=$('width').hidden=!d.gap.length;
+  $('status').title=d.instruction||'';
+  const verdict = d.result?.success;
+  $('status').textContent = !d.complete ? 'Interrupted' : verdict === true ? 'Final result · passed'
+    : verdict === false ? 'Final result · failed' : d.result ? 'Ready for review' : 'Finished';
   const pausedMs=d.pauses.reduce((sum,p)=>sum+p.duration_ms,0);
   if(pausedMs)$('status').textContent+=' · '+(pausedMs/1000).toFixed(2)+' s skipped';
   $('status').className=d.complete?'':'interrupted';
   $('length').textContent='/ '+time(d.duration);seek.max=d.duration;
   $('download').href=base+'2x.mp4';$('download').download=d.run+'-2x.mp4';
   $('timezone').textContent=new Intl.DateTimeFormat('en-US',{timeZoneName:'short'}).formatToParts(new Date(d.start)).find(p=>p.type==='timeZoneName').value;
-  document.title=d.run+' · Panda Replay';
+  document.title=d.run+' · SimpleRUA Replay';
   $('ticks').replaceChildren();
   for(const m of d.motions) {
     const tick=document.createElement('i');
@@ -320,7 +361,7 @@ async function loadRun(id,at=0) {
   }
   events=d.calls.map(c=>({...c,type:c.step?'motion':['view_image','observe_goal','observe'].includes(c.name)?'vision':'tool',
     detail:c.failed?'Failed':c.step?'#'+pad(c.step)+' · '+c.detail:c.detail}));
-  for(const e of d.notes)events.push({ms:e.ms,type:'note',name:e.final?'Final report':'Codex update',detail:e.text});
+  for(const e of d.notes)events.push({ms:e.ms,type:'note',name:e.final?'Final report':'Agent update',detail:e.text});
   for(const p of d.pauses){
     events.push({ms:p.ms,type:'pause',name:'Camera pause',detail:wallTime(p.wall)});
     events.push({ms:p.ms,type:'pause',name:p.outcome==='resume'?'Resume':'Stop',
@@ -335,7 +376,7 @@ function fail(e){$('error').hidden=false;$('error').textContent=e.message}
 v.onerror=()=>fail(Error('Unable to load the recorded video.'));
 async function init(){
   const items=await get('/runs'), runs=$('runs'), params=new URLSearchParams(location.search);
-  if(!items.length){document.querySelector('main').style.display='none';throw Error('No replays available. Build a recording with replay.py build and refresh.')}
+  if(!items.length){document.querySelector('main').style.display='none';throw Error('No replays available. Build a recording with simple-rua export and refresh.')}
   for(const id of items){
     const label=id.replace(/^(\d\d)(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-(.+)$/,'$7   ·   20$1-$2-$3  $4:$5:$6');
     runs.add(new Option(label,id));
