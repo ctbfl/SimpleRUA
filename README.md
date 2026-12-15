@@ -8,8 +8,7 @@
 <p align="center">
   <img alt="Python 3.11" src="https://img.shields.io/badge/python-3.11-0d9488">
   <img alt="Linux x86-64" src="https://img.shields.io/badge/platform-linux%20x86--64-0f172a">
-  <img alt="Agent interface MCP" src="https://img.shields.io/badge/agent%20interface-MCP-0d9488">
-  <img alt="Status dev preview" src="https://img.shields.io/badge/status-dev%20preview-f59e0b">
+  <a href="LICENSE"><img alt="Code license Apache-2.0" src="https://img.shields.io/badge/code%20license-Apache--2.0-0d9488"></a>
 </p>
 
 <p align="center">
@@ -68,18 +67,21 @@ A scripted policy steers a two-link arm across pads A, B and C, and the replay s
 
 ## The whole robot API
 
+These examples show the Panda's four motion tools in Python notation. Each environment defines its own workspace and joint limits.
+
 <table>
 <tr>
 <td valign="top">
 
 ```python
-# joint space: absolute angles in radians
-move_j([[0.0, -0.3, 0.0, -2.2, 0.0, 1.9, 0.8]])
+# absolute joint angles in radians
+move_j([[0, -.3, 0, -2.2, 0, 1.9, .8]])
 
-# straight TCP line: [x, y, z, qw, qx, qy, qz]
-move_l([[0.10, 0.05, 0.20, 0, 1, 0, 0]])
+# TCP line: [x, y, z, qw, qx, qy, qz]
+move_l([[.10, .05, .20, 0, 1, 0, 0]])
 
-# top-down: [x, y, z, yaw°], lift, carry and lower in one call
+# top-down: [x, y, z, yaw°]
+# lift, carry and lower in one call
 move_xyzyaw([[-.13, .04, .18, 0],
              [ .13, .04, .18, 0],
              [ .13, .04, .023, 0]])
@@ -89,9 +91,9 @@ gripper(0.06)
 ```
 
 </td>
-<td valign="top" width="360">
-<img src="docs/media/pick-place.gif" width="360" alt="A Panda arm picks up a red cube and places it on the target">
-<br><sub>Bundled Pick &amp; Place, scripted with the same robot tools</sub>
+<td valign="top" width="280">
+<img src="docs/media/pick-place.gif" width="280" alt="A Panda arm picks up a red cube and places it on the target">
+<br><sub>Scripted Pick &amp; Place with the same robot tools</sub>
 </td>
 </tr>
 </table>
@@ -102,7 +104,7 @@ That's all four. The agent can use `observe`, `view_image` and `get_robot_state`
 - **Nothing is done for the agent.** There is no automatic lift, grasp or obstacle avoidance. The agent plans every approach, and its grasps hold or slip on their own merits.
 - **Each environment picks its subset.** The Panda exposes all four primitives. The planar arm exposes only `move_j`.
 
-See the [tool reference](docs/primitives.md) for coordinates, yaw convention and limits.
+See the [tool reference](docs/primitives.md) for the shared interface and examples for both arms.
 
 ## How it fits together
 
@@ -110,7 +112,9 @@ See the [tool reference](docs/primitives.md) for coordinates, yaw convention and
   <img src="docs/media/architecture.png" width="880" alt="Agent talks MCP to SimpleRUA, SimpleRUA drives any environment through stream and execute, and every run is recorded to one folder">
 </p>
 
-SimpleRUA sits between the agent and the environment. It serves the tools, keeps the task clock and records everything. The environment owns the robot, the scene and the scoring. The agent gets the instruction, the start image and an optional goal image, and its sandboxed shell can write only to its own `work/` folder. Scores go to the recorder and never to the agent.
+You launch an episode with the `simple-rua` CLI. Codex and scripted policies call robot tools over MCP. SimpleRUA keeps the task clock and records the run. The environment owns the robot, the scene and the scoring.
+
+The agent gets the instruction, the start image and an optional goal image. The Codex shell can write only to the run's `work/` folder. Scores go to the recorder and never to the agent.
 
 ## Real time, not turn-based
 
@@ -227,9 +231,12 @@ Install and sign in to the [Codex CLI](https://github.com/openai/codex). The san
 > [!NOTE]
 > Codex runs send images and tool results to your model provider and may incur charges. Check `trace/` for anything private before sharing a run.
 
+## License
+
+SimpleRUA's original code is licensed under the [Apache License 2.0](LICENSE).
+
 ## Credits
 
-The bundled Panda environments use [SAPIEN](https://sapien.ucsd.edu/), robot assets from [ManiSkill](https://github.com/mani-skill/ManiSkill) and two scenes from the [OrganizeIt dataset](https://huggingface.co/datasets/JunshanHuang/OrganizeIt-Dataset). See [third-party notices](THIRD_PARTY_NOTICES.md).
+The Panda environments use [SAPIEN](https://sapien.ucsd.edu/) and robot assets from [ManiSkill](https://github.com/mani-skill/ManiSkill). The two scene layouts from the [OrganizeIt dataset](https://huggingface.co/datasets/JunshanHuang/OrganizeIt-Dataset) are licensed under [CC BY 4.0](assets/ORGANIZEIT_LICENSE).
 
-> [!IMPORTANT]
-> SimpleRUA is a development preview. The project license and the redistribution review of third-party assets are still pending.
+Third-party code, datasets, meshes and textures retain their respective licenses. See the [third-party notices](THIRD_PARTY_NOTICES.md), [model credits](assets/asset_licenses.csv) and [texture credits](assets/table_textures.csv).

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.26"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,6 +8,13 @@ version = "0.1.0.dev0"
 description = "A simple Robot Use Agent: four motion primitives, real-time rollout and full replay"
 readme = "README.md"
 requires-python = ">=3.11"
+# SimpleRUA code is Apache-2.0. The archives also include upstream code, layouts and assets.
+license = "Apache-2.0 AND MIT AND CC-BY-4.0 AND CC0-1.0"
+license-files = [
+  "LICENSE", "THIRD_PARTY_NOTICES.md",
+  "assets/MANISKILL_LICENSE", "assets/ORGANIZEIT_LICENSE", "assets/ORGANIZEIT_NOTICES.md",
+  "assets/asset_licenses.csv", "assets/table_textures.csv",
+]
 
 [project.optional-dependencies]
 run = ["numpy==1.26.4", "Pillow>=10,<14", "mcp==1.30.0", "av==15.1.0"]
