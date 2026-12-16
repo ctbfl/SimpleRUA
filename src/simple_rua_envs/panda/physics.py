@@ -42,17 +42,16 @@ class Physics:
         # Ignore nearby pairs without a contact impulse.
         touching = {b.entity.name for c in self.env.scene.get_contacts()
                     if any(p.impulse @ p.impulse > 1e-12 for p in c.points) for b in c.bodies}
-        axis = pose.to_transformation_matrix()[:2, 0]
-        return dict(xyz=(pose.p - self.origin).round(5).tolist(),
-                    quat_wxyz=pose.q.astype(float).round(7).tolist(),
-                    tilt_deg=round(tilt_deg(pose), 3),
-                    yaw_deg=round(float(np.degrees(np.arctan2(axis[1], axis[0]))), 2),
-                    joints=q[:7].astype(float).round(7).tolist(),
-                    joint_limits=self.planner.limits.tolist(),
-                    gripper=self.gripper, max_width=GRIPPERS[self.gripper],
-                    width=round(float(q[7:].sum()), 5),
-                    left_contact="panda_leftfinger" in touching,
-                    right_contact="panda_rightfinger" in touching)
+        state = dict(xyz=(pose.p - self.origin).round(5).tolist(),
+                     quat_wxyz=pose.q.astype(float).round(7).tolist(),
+                     joints=q[:7].astype(float).round(7).tolist(),
+                     width=round(float(q[7:].sum()), 5),
+                     left_contact="panda_leftfinger" in touching,
+                     right_contact="panda_rightfinger" in touching)
+        if tilt_deg(pose) <= TOPDOWN_DEG:
+            axis = pose.to_transformation_matrix()[:2, 0]
+            state["yaw_deg"] = round(float(np.degrees(np.arctan2(axis[1], axis[0]))), 2)
+        return state
 
     def solve_ik(self, x, y, z, yaw=None, quat_wxyz=None):
         if (yaw is None) == (quat_wxyz is None) or (quat_wxyz is not None and len(quat_wxyz) != 4):
@@ -71,13 +70,7 @@ class Physics:
                 return {"joints": q[:7].round(7).tolist()}
         raise ValueError("No valid IK for the requested pose. Try a different orientation or position.")
 
-    def drive(self, tool, args):
-        with self.lock:
-            if self.job is not None:
-                raise RuntimeError("Motion already in progress")
-            current, pose, base = self.arm.qpos.copy(), self.tcp.entity_pose, self.arm.pose
-        # Validate every point off the physics lock before submitting the first one.
-        begin = time.monotonic_ns()
+    def plan(self, tool, args, current, pose, base):
         if tool == "gripper":
             width = args["width"]
             if not 0 <= width <= GRIPPERS[self.gripper]:
@@ -87,10 +80,43 @@ class Physics:
             n = max(100, int(np.ceil(1.5 * np.max(np.abs(delta)) * PHYSICS_HZ / FINGER_SPEED)))
             t = np.arange(1, n+1)[:, None] / n
             path = current[7:] + delta * t*t*(3-2*t)
-            ends, joints, velocity = [len(path)], self.arm.active_joints[7:], np.zeros_like(path)
+            return points, path, [len(path)]
+        points = args["points"]
+        path, ends = self.planner.plan(tool, points, current, pose, base)
+        return points, path, ends
+
+    def validate_actions(self, actions):
+        # Predict each endpoint without touching the live robot. drive() replans
+        # from measurements because contacts can change the actual endpoint.
+        with self.lock:
+            q, pose, base = self.arm.qpos.copy(), self.tcp.entity_pose, self.arm.pose
+        seconds = 0.
+        for index, action in enumerate(actions, 1):
+            tool = action["tool"]
+            try:
+                _, path, _ = self.plan(tool, action, q, pose, base)
+            except ValueError as exc:
+                raise ValueError(f"Action {index} ({tool}) rejected before execution. {exc}") from exc
+            seconds += (len(path) + 75) / PHYSICS_HZ
+            if seconds >= 89:
+                raise ValueError("Sequence exceeds the 90 s tool timeout. Split the actions.")
+            if tool == "gripper":
+                q[7:] = path[-1]
+            else:
+                q[:7] = path[-1]
+                self.planner.model.compute_forward_kinematics(q)
+                pose = base * self.planner.model.get_link_pose(self.planner.tip)
+
+    def drive(self, tool, args):
+        with self.lock:
+            if self.job is not None:
+                raise RuntimeError("Motion already in progress")
+            current, pose, base = self.arm.qpos.copy(), self.tcp.entity_pose, self.arm.pose
+        begin = time.monotonic_ns()
+        points, path, ends = self.plan(tool, args, current, pose, base)
+        if tool == "gripper":
+            joints, velocity = self.arm.active_joints[7:], np.zeros_like(path)
         else:
-            points = args["points"]
-            path, ends = self.planner.plan(tool, points, current, pose, base)
             joints = self.arm.active_joints[:7]
             velocity = np.diff(path, axis=0, prepend=current[None, :7]) * PHYSICS_HZ
             velocity[np.array(ends)-1] = 0
@@ -128,6 +154,8 @@ class Physics:
                             result = self.measure()
                     elif tool == "solve_ik":
                         result = self.solve_ik(**args)
+                    elif tool == "validate_actions":
+                        result = self.validate_actions(**args)
                     else:
                         result = self.drive(tool, args)
                 except (ValueError, RuntimeError, TimeoutError) as error:

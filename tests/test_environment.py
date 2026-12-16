@@ -1,5 +1,6 @@
 """An external, CPU-only benchmark exercises the actual CLI, MCP and video codecs."""
 import asyncio
+import base64
 import importlib.util
 import json
 import os
@@ -32,8 +33,25 @@ def read(path):
 async def handle_stall(call, update):
     await call("get_robot_state")
     result = await call("move_j", points=[[0, 1]])
-    if json.loads(result.content[0].text)["motion"] == "stalled":
-        await call("observe")
+    if "stalled" in json.loads(result.content[0].text)["error"]:
+        observation = await call("observe")
+        path = json.loads(observation.content[0].text)["image_path"]
+        view = await call("view_image", path=path)
+        assert observation.content[1].data == view.content[0].data
+
+
+async def run_sequence(call, update):
+    tools = json.loads((await call("get_robot_spec")).content[0].text)
+    assert "joint_limits" in tools
+    result = await call("execute", actions=[
+        {"tool": "move_j", "points": [[0, 1]]},
+        {"tool": "gripper", "width": 0},
+    ])
+    info = json.loads(result.content[0].text)
+    assert set(info) == {"image_path", "state"}
+    assert info["image_path"] == "../obs/step-002.png"
+    assert info["state"]["width"] == 0
+    assert base64.b64decode(result.content[1].data).startswith(b"\x89PNG")
 
 
 @unittest.skipUnless(RUNTIME, "install simple-rua[run]")
@@ -42,14 +60,25 @@ class EnvironmentTests(unittest.TestCase):
         from examples.planar_arm import make
         env = make()
         bridge = Bridge(Path("."), env, lambda *a, **kw: None, shell=True)
-        self.assertEqual(bridge.allowed, {"run", "view_image", "get_robot_state", "observe", "move_j"})
+        self.assertEqual(bridge.allowed, {"run", "view_image", "get_robot_spec", "observe", "move_j"})
         self.assertIn("error", bridge.call("observe_goal", {}))
         self.assertIn("error", bridge.call("evaluate", {}))
-        cmd = codex_command(Path("."), env.spec, bridge.allowed)
+        initial = dict(image_path="../obs/start.png", state=env.measure())
+        cmd = codex_command(Path("."), env.spec, bridge.allowed, initial)
         self.assertEqual(cmd.count("--image"), 1)
         self.assertNotIn("goal.png", " ".join(cmd))
         self.assertNotIn("panda", " ".join(cmd).lower())
         self.assertIn(env.spec.instruction, cmd[-1])
+        self.assertIn(json.dumps(initial), cmd[-1])
+        self.assertNotIn("joint_limits", initial["state"])
+        self.assertIn("joint_limits", cmd[-1])
+        with self.assertRaisesRegex(ValueError, "instruction or a goal"):
+            replace(env.spec, instruction="")
+        spec = replace(env.spec, instruction=None, goal=env.spec.start)
+        cmd = codex_command(Path("."), spec, bridge.allowed | {"observe_goal"}, initial)
+        self.assertEqual([cmd[i+1] for i, v in enumerate(cmd) if v == "--image"],
+                         ["../obs/goal.png", "../obs/start.png"])
+        self.assertNotIn("None", cmd[-1])
 
     def test_environment_owns_the_result_even_on_agent_error(self):
         from examples.planar_arm import make
@@ -79,10 +108,11 @@ class EnvironmentTests(unittest.TestCase):
             if tool == "get_robot_state":
                 return {"motion": "stalled"}
             bridge.publish(Frame(8, env.spec.start, measurements))
+            bridge.publish(Frame(9, None, {"different": True}))
             return MotionResult(1, 7, "stalled")
 
         def log(event, **fields):
-            if event == "tool.end":
+            if event == "tool.end" and "result" in fields:
                 replies[fields["tool"]] = fields["result"]
 
         env.execute = execute
@@ -90,14 +120,67 @@ class EnvironmentTests(unittest.TestCase):
             root = Path(folder)
             (root / "obs").mkdir()
             (root / "trace").mkdir()
+            (root / "work").mkdir()
             bridge = Bridge(root, env, log, shell=False)
             with bridge.serve(), patch.dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)):
                 asyncio.run(scripted.main(str(root), __name__ + ":handle_stall", *bridge.allowed))
-            self.assertEqual(list(replies), ["get_robot_state", "move_j", "observe"])
+            self.assertEqual(list(replies), ["get_robot_state", "move_j", "observe", "view_image"])
             reply = replies["move_j"]
-            self.assertEqual(reply["data"], dict(step=1, motion="stalled", waypoint=1,
-                                                sampled_tick=8, state=measurements))
+            self.assertEqual(reply["data"]["state"], measurements)
+            self.assertIn("stalled at waypoint 1", reply["data"]["error"])
+            self.assertEqual(replies["observe"]["data"], dict(image_path="../obs/look-3.png", state=measurements))
             self.assertTrue((root / reply["image"]).is_file())
+            for name in ("../trace/view-4.png", "../obs/../trace/view-4.png", str(root / reply["image"])):
+                self.assertIn("error", bridge.call("view_image", {"path": name}))
+
+    def test_serial_motions_share_one_observation_and_stop_on_failure(self):
+        from examples.planar_arm import make
+        from simple_rua.agents import scripted
+        env = make()
+        env.spec = replace(env.spec, fps=1, tools=("move_j", "gripper"))
+        calls, events = [], []
+        actions = [dict(tool="move_j", points=[[0, 1]]), dict(tool="gripper", width=0)]
+
+        def validate(items):
+            self.assertEqual(items, actions)
+            self.assertFalse(calls)
+
+        def execute(tool, args):
+            if status == "drift" and tool == "gripper":
+                raise ValueError("Pose changed after preflight")
+            calls.append(tool)
+            step = len(calls)
+            bridge.publish(Frame(step, env.spec.start, args))
+            return MotionResult(step, step, motion="stalled" if status == "stalled" else "completed")
+
+        env.validate_actions, env.execute = validate, execute
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "obs").mkdir()
+            (root / "trace").mkdir()
+            bridge = Bridge(root, env, lambda e, **kw: events.append(e), shell=False)
+            status = "completed"
+            with bridge.serve(), patch.dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)):
+                asyncio.run(scripted.main(str(root), __name__ + ":run_sequence", *bridge.allowed))
+            self.assertEqual(calls, ["move_j", "gripper"])
+            self.assertEqual(events.count("observation"), 1)
+            calls.clear()
+            bridge = Bridge(root, env, lambda *a, **kw: None, shell=False)
+            for bad in ([], [actions[0], {"tool": "run"}], [{"tool": "move_l", "points": [[1]]}]):
+                self.assertIn("error", bridge.call("execute", {"actions": bad}))
+            self.assertFalse(calls)
+            status = "stalled"
+            reply = bridge.call("execute", {"actions": actions})
+            self.assertEqual(calls, ["move_j"])
+            self.assertIn("stalled", reply["data"]["error"])
+            self.assertTrue((root / reply["image"]).exists())
+            calls.clear()
+            status = "drift"
+            reply = bridge.call("execute", {"actions": actions})
+            self.assertEqual(calls, ["move_j"])
+            self.assertIn("Action 2 (gripper) failed", reply["data"]["error"])
+            self.assertIn("Pose changed", reply["data"]["error"])
+            self.assertEqual(reply["data"]["state"], {"points": [[0, 1]]})
 
     def test_slow_encoder_does_not_block_the_next_observation(self):
         from examples.planar_arm import make

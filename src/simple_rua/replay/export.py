@@ -137,10 +137,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         label(max(a,done), min(count,b), 1888, 714, "Waiting for Agent", 25, grey, align=6)
         for j, call in enumerate(reversed(calls[max(0,i-6):i])):
             name, y = call["name"], 776+j*51
-            color = amber if name in MOTIONS else blue if name == "solve_ik" else mint
+            color = amber if name in MOTIONS or name == "execute" else blue if name == "solve_ik" else mint
             label(a, b, 1232, y, fmt(call["ms"]), 27, white if j==0 else grey, mono)
             label(a, b, 1374, y, name[:16], 28, color, mono, j==0)
             detail = f"Motion #{call['step']}" if "step" in call else call["detail"]
+            if len(call.get("steps", [])) > 1:
+                detail = f"Motions #{call['steps'][0]}–{call['step']}"
             if call.get("failed") and a >= index(call["done"]):
                 detail = "Failed"
             label(a, b, 1888, y, detail[:25], 24, white if j==0 else grey, mono, False, 6)

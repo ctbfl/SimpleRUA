@@ -27,9 +27,9 @@ def new_folder(output, label):
     return out
 
 
-def save_images(spec, dest):
+def save_images(spec, dest, keys=("start", "goal")):
     from PIL import Image
-    for key in ("start", "goal"):
+    for key in keys:
         image = getattr(spec, key)
         if image is not None:
             path = dest / f"{key}.png"
@@ -117,14 +117,12 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
         cmd = [sys.executable, "-uB", "-m", "simple_rua.agents.scripted", str(out), policy, *sorted(bridge.allowed)]
     elif agent == "codex":
         sandbox.check(out)
-        cmd = codex_command(out, spec, bridge.allowed, model, effort)
     else:
         raise ValueError(f"Unknown agent {agent!r}")
     invocation = dict(format=3, agent=agent, model=model, effort=effort, start_ns=time.time_ns(),
                       environment=f"{type(env).__module__}:{type(env).__qualname__}", task=spec.task_id,
-                      instruction=spec.instruction, robot=spec.robot, tools=sorted(bridge.allowed),
-                      goal=spec.goal is not None, metadata=spec.metadata, argv=cmd)
-    (trace / "invocation.json").write_text(json.dumps(invocation, indent=2))
+                      instruction=spec.instruction or "", robot=spec.get_robot_spec(), tools=sorted(bridge.allowed),
+                      goal=spec.goal is not None, metadata=spec.metadata)
     with (trace / "session.jsonl").open("x") as events, (trace / "stderr.log").open("x") as err, \
             Recorder(out, spec) as recorder, ThreadPoolExecutor(1) as pool, termination(stop) as signals, \
             bridge.serve():
@@ -135,6 +133,12 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
                         wall_ns=sample.wall_ns, data=sample.data)
                     continue
                 recorder.append(sample, bridge.publish)
+                if proc is None:
+                    initial = bridge.observe(0, initial=sample)["data"]
+                    if agent == "codex":
+                        cmd = codex_command(out, spec, bridge.allowed, initial, model, effort)
+                    invocation.update(argv=cmd, initial_observation=initial)
+                    (trace / "invocation.json").write_text(json.dumps(invocation, indent=2, allow_nan=False))
                 if sample.evaluation and sample.evaluation.terminated:
                     status = "environment_terminated"
                     stop.set()
@@ -142,6 +146,7 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
                 if proc is None and not stop.is_set():
                     log("agent.start", source=agent)
                     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                                            cwd=out / "work" if agent == "codex" else None,
                                             start_new_session=True, text=True, env=dict(
                                                 os.environ, TMPDIR=str(out), PYTHONPATH=source_path()))
                     future = pool.submit(collect, proc, trace, agent, log)
@@ -176,7 +181,7 @@ def run_episode(env: Environment, *, output=Path("output"), agent="scripted", po
         out = run_dir or new_folder(output, env.spec.task_id)
         for name in ("work", "obs", "trace", "video"):
             (out / name).mkdir(mode=0o700)
-        save_images(env.spec, out / "obs")
+        save_images(env.spec, out / "obs", keys=("goal",))
         result = supervise(out, env, agent, policy, model, effort, cleanup)
     from .replay.export import build
     build(out, require_mp4=False)

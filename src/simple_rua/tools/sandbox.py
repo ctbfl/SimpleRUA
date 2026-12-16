@@ -105,11 +105,11 @@ def run(root: Path, cmd: str) -> dict:
 def read_image(root: Path, path: str) -> bytes:
     """Read from work or obs, opening every component relative to a pinned directory."""
     p = Path(path)
-    if not p.is_absolute():
-        p = root / "work" / p
-    parts = p.relative_to(root).parts
-    if len(parts) < 2 or parts[0] not in ("work", "obs") or ".." in parts:
-        raise ValueError("Images must be in this run's work or obs directory")
+    if p.is_absolute():
+        raise ValueError("Use a relative PNG path in work or ../obs")
+    parts = p.parts[1:] if p.parts[:2] == ("..", "obs") else ("work", *p.parts)
+    if len(parts) < 2 or ".." in parts:
+        raise ValueError("Images must be in work or ../obs")
     flags = os.O_NOFOLLOW | os.O_RDONLY
     parent = os.open(root, flags | os.O_DIRECTORY)
     try:

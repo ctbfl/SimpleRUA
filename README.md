@@ -104,9 +104,10 @@ gripper(0.06)
 </tr>
 </table>
 
-That's all four. The agent can use `observe`, `view_image` and `get_robot_state`. A goal image enables `observe_goal`. The Panda also supports `solve_ik`.
+The agent can refresh its observation with `observe`, read the robot's limits with `get_robot_spec` and inspect a PNG with `view_image`. A goal image enables `observe_goal`. The Panda also supports `solve_ik`.
 
 - **Waypoints in, measurements out.** The three arm moves take lists of waypoints. All four primitives return measured state and a matching camera frame after completion or a stall.
+- **One decision at a time.** Use separate calls to inspect the scene before closing the gripper. When both actions are already decided, Panda's `execute` checks the whole list, runs it in order and returns one final observation.
 - **Nothing is done for the agent.** There is no automatic lift, grasp or obstacle avoidance. The agent plans every approach, and its grasps hold or slip on their own merits.
 - **Each environment picks its subset.** The Panda exposes all four primitives. The planar arm exposes only `move_j`.
 
@@ -120,7 +121,7 @@ See the [tool reference](docs/primitives.md) for the shared interface and exampl
 
 You launch an episode with the `simple-rua` CLI. Codex and scripted policies call robot tools over MCP. SimpleRUA keeps the task clock and records the run. The environment owns the robot, the scene and the scoring.
 
-The agent gets the instruction, the start image and an optional goal image. The Codex shell can write only to the run's `work/` folder. Scores go to the recorder and never to the agent.
+Codex starts with the task (text, a goal image or both), the robot specifications and the first live camera image with its measured state. Each observation includes a PNG path relative to the run's `work/` folder, where Codex can save crops. Scores go to the recorder and never to the agent.
 
 ## Real time, not turn-based
 

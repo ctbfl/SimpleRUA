@@ -82,8 +82,8 @@ def load_external(start):
 
 
 class OrganizeIt(Panda):
-    instruction = ("Rearrange the objects in the first image to match the second image. "
-                   "Both use the same fixed camera. Inspect the result and report any remaining differences.")
+    instruction = ("Rearrange the objects on the table to match the goal image. "
+                   "The camera is fixed. Report any remaining differences.")
 
     @staticmethod
     def load(directory):

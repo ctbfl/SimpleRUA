@@ -7,7 +7,7 @@ import sapien
 from simple_rua.environment import Event, Frame, TaskSpec
 
 from . import physics
-from .motion import TOPDOWN_DEG, XYZ_LIMITS_TEXT
+from .motion import MAX_ABS_X, MAX_ABS_Y, MAX_Z, MIN_Z, TOPDOWN_DEG
 from .robot import (
     CAMERA_HZ,
     GRIPPERS,
@@ -19,19 +19,20 @@ from .robot import (
 )
 
 
-def instructions(gripper):
-    geometry = ("Each pad is 0.010 m thick and the palm spans 0.178 m along the opening axis. "
-                if gripper == "linear140" else "Each pad is 0.0152 m thick. ")
-    return (
-        "Panda with seven revolute joints. Coordinates are metres relative to the table centre, "
-        "x right, y away, z up. Use ordered absolute waypoints. move_j takes seven joint radians. "
-        "move_l takes [x,y,z,qw,qx,qy,qz]. move_xyzyaw takes [x,y,z,yaw_degrees] and requires "
-        f"tilt_deg <= {TOPDOWN_DEG} on entry. Yaw is CCW about +z in [-180,180]. At yaw 0, top-down is "
-        "quat_wxyz=[0,1,0,0] with jaws opening along y. "
-        f"The {gripper} gripper takes a total gap from 0 to {GRIPPERS[gripper]} m. {geometry}"
-        "Allow clearance for both fingers and the palm. All xyz targets in metres have "
-        f"{XYZ_LIMITS_TEXT}. No automatic lift or obstacle avoidance. "
-        "Specify every waypoint yourself. Motion completion does not guarantee a grasp."
+def robot_spec(arm, gripper):
+    hand = dict(type=gripper, width_limits=[0, GRIPPERS[gripper]], finger_thickness=.0152)
+    if gripper == "linear140":
+        hand.update(finger_thickness=.010, palm_width=.178)
+    return dict(
+        robot="Panda",
+        description="Metres from table centre, x right, y away, z up. Joint angles in radians. "
+                    "width is the measured total finger gap. Allow clearance for fingers and palm. "
+                    "Yaw is CCW about +z in degrees [-180,180]. At zero, quat_wxyz=[0,1,0,0], jaws open along y. "
+                    f"yaw_deg is provided when move_xyzyaw can start (within {TOPDOWN_DEG}° of top-down). "
+                    "Specify every waypoint. No automatic lift or obstacle avoidance. Check grasps visually.",
+        joint_limits=arm.qlimits[:7].astype(float).round(7).tolist(),
+        gripper=hand,
+        workspace=dict(x=[-MAX_ABS_X, MAX_ABS_X], y=[-MAX_ABS_Y, MAX_ABS_Y], z=[MIN_Z, MAX_Z]),
     )
 
 
@@ -58,11 +59,14 @@ class Panda:
         # Only the renderer ever loads the goal poses. The worker starts from scratch.
         self.arrange_goal(self.scene)
         goal = observe(self.scene.scene, self.camera)
-        self.spec = TaskSpec(directory.name, self.instruction, instructions(gripper), start,
+        self.spec = TaskSpec(directory.name, self.instruction, robot_spec(self.arm, gripper), start,
                              camera_hz, goal, policy=self.policy,
                              metadata=dict(gripper=gripper, max_width=GRIPPERS[gripper],
                                            physics_hz=PHYSICS_HZ, camera_hz=camera_hz,
                                            rt_samples=RT_SAMPLES, rt_depth=RT_DEPTH))
+
+    def validate_actions(self, actions):
+        self.execute("validate_actions", {"actions": actions})
 
     def execute(self, tool, arguments):
         self.commands.send((tool, arguments))
@@ -117,7 +121,8 @@ class Panda:
             seconds = (row["mono_ns"] - zero - row["paused_ns"]) / 1e9
             evaluation = self.evaluate(row, seconds)
             published.value = row["tick"]
-            yield Frame(row["tick"], rgb, state, evaluation, row["step"], row["moving"],
+            public = {k: state[k] for k in ("joints", "xyz", "quat_wxyz", "width", "yaw_deg") if k in state}
+            yield Frame(row["tick"], rgb, public, evaluation, row["step"], row["moving"],
                         row["paused_ns"], row["wall_ns"], row["mono_ns"], gripper_gap_m=state["width"])
             n += 1
 

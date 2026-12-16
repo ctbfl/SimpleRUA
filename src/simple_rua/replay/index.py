@@ -25,6 +25,8 @@ def fmt(ms):
 
 
 def describe(name, args):
+    if name == "execute":
+        return " → ".join(a["tool"] for a in args["actions"])
     if name in ("move_j", "move_l", "move_xyzyaw"):
         points = args.get("points")
         if not isinstance(points, list) or not points:
@@ -38,7 +40,8 @@ def describe(name, args):
     if name == "run":
         return "Crop image" if ".crop(" in args.get("cmd", "") else "Shell command"
     return {"view_image": "Inspect image", "observe": "Capture scene", "observe_goal": "Review goal",
-            "get_robot_state": "Read arm state", "move_joint": "Set joint angles"}.get(name, "")
+            "get_robot_spec": "Read robot specifications", "get_robot_state": "Read arm state",
+            "move_joint": "Set joint angles"}.get(name, "")
 
 
 def packet_times(video):
@@ -162,7 +165,7 @@ def session(trace, dest, events, task_ns):
         elif kind == "tool.begin":
             name, args = event["tool"], event["arguments"]
             call = dict(ms=ms, name=name, detail=describe(name, args))
-            if name in MOTIONS or name == "solve_ik":
+            if name in MOTIONS or name in ("execute", "solve_ik"):
                 call["args"] = args
             calls.append(call)
             by_id[event["id"]] = call
@@ -170,10 +173,17 @@ def session(trace, dest, events, task_ns):
             # The control socket serializes requests. Link when motion starts
             # even if a terminal report cancels the call before its callback.
             motion = event.get("data", event)
-            active = [c for c in by_id.values() if c["name"] == motion["tool"]]
+            active = [c for c in by_id.values() if c["name"] in (motion["tool"], "execute")]
             if len(active) != 1:
                 raise ValueError(f"Expected one active {motion['tool']} at step {motion['step']}")
-            active[0]["step"] = motion["step"]
+            call = active[0]
+            if call["name"] == "execute":
+                steps = call.setdefault("steps", [])
+                actions = call["args"]["actions"]
+                if len(steps) >= len(actions) or actions[len(steps)]["tool"] != motion["tool"]:
+                    raise ValueError(f"Sequence disagrees with motion at step {motion['step']}")
+                steps.append(motion["step"])
+            call["step"] = motion["step"]
         elif kind == "tool.end":
             call = by_id.pop(event["id"])
             call.update(done=ms, failed="error" in event)
@@ -227,6 +237,11 @@ def prepare(run, dest):
     # Codex timestamps reflect receipt on stdout, which can lag the physical start.
     # Before callbacks carried step numbers the server executed one motion at a time.
     indexed = {c["step"]: c for c in calls if "step" in c}
+    for call in calls:
+        if "steps" in call:
+            # A stall may leave a suffix of the requested actions unexecuted.
+            for step, action in zip(call["steps"], call["args"]["actions"]):
+                indexed[step] = dict(name=action["tool"], detail=describe(action["tool"], action))
     unnumbered = iter(c for c in calls if c["name"] in MOTIONS and "step" not in c and not c.get("failed"))
     events.sort(key=lambda e: e["mono_ns"])
     for seq, e in enumerate(events):
@@ -326,7 +341,8 @@ def prepare(run, dest):
             publish_interval=stats(b["published_ns"] - a["published_ns"] for a, b in pairwise(samples)),
             camera_publish=stats(s["published_ns"] - s["mono_ns"] for s in samples),
             image_age=stats(e["mono_ns"] - e["sampled_ns"] for e in observations),
-            observe=stats(e["mono_ns"] - e["requested_ns"] for e in observations if not e["min_tick"]),
+            observe=stats(e["mono_ns"] - e["requested_ns"] for e in observations
+                          if not e["min_tick"] and e["image"] != "start.png"),
             motion_feedback=stats(e["mono_ns"] - e["requested_ns"] for e in observations if e["min_tick"]),
         )
     if "rendered" in samples[0]:

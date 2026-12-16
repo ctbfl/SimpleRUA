@@ -41,11 +41,13 @@ class PlanarArm:
             task_id="planar_calibration",
             instruction="Hold the arm tip over pads A, B and C in order. Stay within 24 mm of each centre "
                         "for at least 0.4 seconds before moving on.",
-            robot="Two planar links, 0.24 m and 0.20 m. Use move_j with [shoulder, elbow] in radians. "
-                  "Angles are counterclockwise from +x, elbow relative to the first link. "
-                  "Shoulder limits are [-pi,pi], elbow [0,pi]. The camera is orthographic. "
-                  "Base pixel (400,424), 840 pixels per metre, +x right and +y up. "
-                  "The gridded workspace is marked every 50 mm.",
+            robot=dict(
+                description="Two planar links, 0.24 m and 0.20 m. Use move_j with [shoulder, elbow] in radians. "
+                            "Angles are counterclockwise from +x, elbow relative to the first link. "
+                            "Orthographic camera, base pixel (400,424), 840 pixels per metre, +x right and +y up. "
+                            "The gridded workspace is marked every 50 mm.",
+                joint_limits=[[-math.pi, math.pi], [0, math.pi]],
+            ),
             start=self.draw(), fps=FPS, tools=("move_j",), policy=f"{__name__}:calibrate",
             metadata=dict(seed=seed, timeout_s=timeout_s))
         self.index = 0
@@ -83,8 +85,7 @@ class PlanarArm:
         return np.asarray(board)
 
     def measure(self):
-        return dict(joints=self.q.tolist(), xyz=[*joint_positions(self.q)[1].tolist(), 0.],
-                    joint_limits=[[-math.pi, math.pi], [0, math.pi]])
+        return dict(joints=self.q.tolist(), xyz=[*joint_positions(self.q)[1].tolist(), 0.])
 
     def evaluate(self, seconds):
         # Entering the next pad early earns nothing. Leaving resets the hold.
@@ -163,8 +164,7 @@ def make(task_id=None, *, seed=7, timeout_s=None):
 async def calibrate(call, update):
     """Locate all three pads in the public observation, then solve planar IK."""
     update("I will locate the three pad centres in the camera image.")
-    await call("get_robot_state")
-    image = (await call("observe")).content[0]
+    image = (await call("observe")).content[1]
     pixels = np.asarray(Image.open(BytesIO(base64.b64decode(image.data))).convert("RGB"))
     for label, color in zip("ABC", COLORS, strict=True):
         mask = np.all(pixels == ImageColor.getrgb(color), axis=-1)

@@ -18,8 +18,8 @@ MOTIONS = ("move_j", "move_l", "move_xyzyaw", "gripper")
 @dataclass(frozen=True)
 class TaskSpec:
     task_id: str
-    instruction: str
-    robot: str                       # Coordinates, limits and control conventions
+    instruction: str | None
+    robot: str | dict                # Public, fixed coordinates, limits and conventions
     start: "ndarray"                 # RGB uint8 H x W x 3, immutable once published
     fps: int
     goal: "ndarray | None" = None
@@ -28,8 +28,10 @@ class TaskSpec:
     metadata: dict = field(default_factory=dict)  # Recording only
 
     def __post_init__(self):
-        if not self.task_id or not self.instruction or not isinstance(self.fps, int) or self.fps <= 0:
-            raise ValueError("Expected task_id, instruction and a positive fps")
+        if not self.task_id or not isinstance(self.fps, int) or self.fps <= 0:
+            raise ValueError("Expected task_id and a positive fps")
+        if not (self.instruction or "").strip() and self.goal is None:
+            raise ValueError("Expected an instruction or a goal image")
         unknown = set(self.tools) - {*MOTIONS, "solve_ik"}
         if unknown:
             raise ValueError(f"Unsupported robot tools: {sorted(unknown)}")
@@ -38,6 +40,9 @@ class TaskSpec:
                 raise ValueError("Expected a nonempty uint8 RGB image")
         if any(n % 2 for n in self.start.shape[:2]):
             raise ValueError("Video dimensions must be even")
+
+    def get_robot_spec(self):
+        return {"description": self.robot} if isinstance(self.robot, str) else self.robot
 
 
 @dataclass(frozen=True)

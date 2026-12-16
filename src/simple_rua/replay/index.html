@@ -222,7 +222,7 @@ function eventList() {
     b.title=e.args?JSON.stringify(e.args):e.detail;
     b.onclick=()=>{
       let ms=e.ms;
-      if(e.step)ms=d.motions.find(m=>m.step===e.step).ms;
+      if(e.step)ms=d.motions.find(m=>m.step===(e.steps?.[0]??e.step)).ms;
       if(e.type==='vision')ms=e.done??ms;
       jump(ms);
       following(true);
@@ -367,8 +367,12 @@ async function loadRun(id,at=0) {
     if(m.name==='gripper')tick.className='grip';
     $('ticks').appendChild(tick);
   }
-  events=d.calls.map(c=>({...c,type:c.step?'motion':['view_image','observe_goal','observe'].includes(c.name)?'vision':'tool',
-    detail:c.failed?'Failed':c.step?'#'+pad(c.step)+' · '+c.detail:c.detail}));
+  events=d.calls.map(c=>{
+    const type=c.step?'motion':['view_image','observe_goal','observe'].includes(c.name)?'vision':'tool';
+    const range=c.steps?.length>1?pad(c.steps[0])+'–'+pad(c.step):pad(c.step);
+    const detail=(c.step?'#'+range+' · ':'')+(c.failed?'Failed':c.detail);
+    return {...c,type,detail};
+  });
   for(const e of d.notes)events.push({ms:e.ms,type:'note',name:e.final?'Final report':'Agent update',detail:e.text});
   for(const e of d.messages||[])events.push({ms:e.ms,type:'environment',name:'Environment',detail:e.text});
   for(const p of d.pauses){

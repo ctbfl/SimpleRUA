@@ -7,12 +7,32 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 from urllib.request import urlopen
 
 from simple_rua.recording.clock import task_clock
 from simple_rua_envs import ASSETS, BUNDLED, DATA, TASKS
 from simple_rua_envs.pick_place.score import CubeScore
+
+
+async def pick_in_sequence(call, update):
+    reach = dict(tool="move_xyzyaw", points=[[-.13, .04, .23, 0], [-.13, .04, .021, 0]])
+    for invalid in (dict(tool="gripper", width=1), dict(tool="move_j", points=[[0]*7])):
+        try:
+            await call("execute", actions=[reach, invalid])
+        except RuntimeError as exc:
+            if "Action 2" not in str(exc):
+                raise
+        else:
+            raise AssertionError("Invalid second primitive accepted")
+    await call("gripper", width=.075)
+    await call("execute", actions=[reach, dict(tool="gripper", width=.018)])
+    await call("execute", actions=[
+        dict(tool="move_xyzyaw", points=[[-.13, .04, .18, 0], [.13, .04, .18, 0], [.13, .04, .023, 0]]),
+        dict(tool="gripper", width=.075),
+        dict(tool="move_l", points=[[.13, .04, .23, 0, 1, 0, 0]]),
+    ])
 
 
 class CoreTests(unittest.TestCase):
@@ -99,6 +119,42 @@ assert not {'sapien', 'cv2', 'simple_rua_envs', 'mcp', 'av', 'numpy'} & sys.modu
 
 @unittest.skipUnless(os.environ.get("SIMPLE_RUA_GPU_TESTS") == "1", "requires a GPU and simulator")
 class SimulationTests(unittest.TestCase):
+    def test_top_down_yaw_and_preflight_use_the_same_tilt_limit(self):
+        from simple_rua_envs.panda.physics import Physics
+        from simple_rua_envs.panda.robot import DEFAULT_GRIPPER
+        from simple_rua_envs.pick_place.env import PickPlace
+
+        robot = Physics(PickPlace.load(TASKS / "toy_pick_place"), DEFAULT_GRIPPER, None, None, None)
+        tilted = robot.arm.qpos.copy()
+        tilted[5] -= .4
+        with self.assertRaisesRegex(ValueError, "Action 2 .*tilt"):
+            robot.validate_actions([
+                dict(tool="move_j", points=[tilted[:7].tolist()]),
+                dict(tool="move_xyzyaw", points=[[0, 0, .15, 0]]),
+            ])
+        self.assertIn("yaw_deg", robot.measure())
+        robot.arm.qpos = tilted
+        self.assertNotIn("yaw_deg", robot.measure())
+
+    def test_sequence_preflight_feedback_and_replay(self):
+        from simple_rua.runner import run_episode
+        from simple_rua_envs.pick_place.env import make
+
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)):
+                root = run_episode(make(), output=folder, policy=__name__ + ":pick_in_sequence")
+            data = json.loads((root / "video/replay/index.json").read_text())
+            self.assertTrue(data["result"]["success"])
+            self.assertEqual([c.get("steps") for c in data["calls"]], [None, None, None, [2, 3], [4, 5, 6]])
+            self.assertEqual([m["name"] for m in data["motions"]],
+                             ["gripper", "move_xyzyaw", "gripper", "move_xyzyaw", "gripper", "move_l"])
+            self.assertEqual([v["file"] for v in data["views"]],
+                             ["start.png", "step-001.png", "step-003.png", "step-006.png"])
+            manifest = json.loads((root / "trace/invocation.json").read_text())
+            self.assertEqual(set(manifest["initial_observation"]["state"]),
+                             {"joints", "xyz", "quat_wxyz", "width", "yaw_deg"})
+            self.assertEqual(len(manifest["robot"]["joint_limits"]), 7)
+
     def test_camera_rate_does_not_change_physics(self):
         from simple_rua.environment import Frame
         from simple_rua_envs.pick_place.env import make

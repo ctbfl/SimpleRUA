@@ -8,26 +8,45 @@ The harness defines the tool names and argument formats. Each environment select
 
 | Tool | Arguments and result |
 | --- | --- |
-| `observe()` | Latest RGB frame from the running environment. |
-| `observe_goal()` | Reference image, available only when the environment supplies one. |
-| `get_robot_state()` | Public robot measurements supplied by the environment. |
+| `get_robot_spec()` | Static robot description, units and limits, also provided at startup. |
+| `observe()` | RGB image, relative PNG path and state from the same camera sample. |
+| `observe_goal()` | Fixed goal image and relative PNG path, available for tasks with a goal image. |
+| `get_robot_state()` | Scripted policies only. Read the robot measurements without an image. |
 | `solve_ik(x, y, z, …)` | Request a joint solution without moving. Pass `yaw` in degrees or `quat_wxyz`. |
 | `move_j(points)` | Absolute joint waypoints in radians. Each row has one angle per controlled joint. |
 | `move_l(points)` | Straight tool centre point (TCP) segments with approximate orientation tracking. Each row is `[x, y, z, qw, qx, qy, qz]`. |
 | `move_xyzyaw(points)` | Top-down TCP segments. Each row is `[x, y, z, yaw_degrees]`. |
 | `gripper(width)` | Set the total finger gap in metres. |
+| `execute(actions)` | Run a list of primitives in order. Available when the environment provides sequence validation. |
 | `view_image(path)` | Inspect a PNG in the work or observation directory. |
 | `run(cmd)` | Run a sandboxed shell command in a Codex episode. Only the episode's work directory is writable. |
 
-The three arm moves take ordered lists of absolute waypoints. After a motion completes or stalls, the agent receives measured state and an RGB image captured at or after the end of the motion. Evaluation reports go to the recorder separately.
+## Observations
 
-The first MCP content item for a motion is JSON. The second is the image. Read measurements from `state` and check `motion` before planning the next action. The policy decides how to respond to a stall.
+Codex receives the task, robot specifications and first live observation before its first decision. If a goal image exists, it is the first attachment. The current camera image is always the last attachment. The agent can call `observe` whenever it needs another sample.
+
+Each motion and `observe()` return the same two MCP content items. The first is JSON, the second is the PNG itself. A motion waits for a camera sample at or after the motion ends. The JSON for a two-link arm can look like this.
 
 ```json
-{"state":{"joints":[1.83,1.70]},"step":1,"motion":"completed","waypoint":1,"sampled_tick":42}
+{"image_path":"../obs/step-001.png","state":{"joints":[1.83,1.70],"xyz":[-0.246,0.156,0]}}
 ```
 
-Older motion replies placed measurements at the top level. Update scripted policies from `reply["joints"]` to `reply["state"]["joints"]` for motion replies. `get_robot_state()` still returns the environment's dictionary directly.
+Paths are relative to the agent's `work/` directory. Both `run` and `view_image` accept these paths. For example, use `Image.open("../obs/step-001.png")` in Python, save a crop as `detail.png` and inspect it with `view_image("detail.png")`. Each original stays read-only. The goal image has a path and pixels but no live state.
+
+Scripted policies can use `json.loads(reply.content[0].text)` and `reply.content[1].data` for observations. Check for `error` in the JSON after a motion. An execution stall returns an explanation and the actual observation. A request rejected before any movement returns an MCP tool error. Step numbers, waypoint events, sampling ticks and evaluation reports remain in the recording.
+
+## Ordered primitives
+
+Prefer one primitive per call when the next decision depends on the result. For example, call `move_xyzyaw`, check the returned image, then choose whether to close the gripper. If both actions are already decided, the same move and grip can share one MCP call.
+
+```python
+await call("execute", actions=[
+    {"tool": "move_xyzyaw", "points": [[-.13, .04, .23, 0], [-.13, .04, .021, 0]]},
+    {"tool": "gripper", "width": .018},
+])
+```
+
+Only advertised motion primitives can appear in the list. Panda checks all waypoints, IK, joint and gripper limits and planned duration before starting. It predicts each starting pose from the preceding target, then replans from measured state at execution time. The gripper waits for the arm to finish. A stall or a later planning failure stops the sequence and returns the observation with an error. Earlier actions remain in effect. The replay shows every executed primitive, while the agent gets one observation for the call.
 
 ## Example environments
 
@@ -46,7 +65,7 @@ Both examples share the [Panda controller](../src/simple_rua_envs/panda/). They 
 - **Coordinates.** The origin is the table centre at surface height. Positive x points right, y away from the camera and z up. Distances are metres.
 - **Workspace.** The [Panda planner](../src/simple_rua_envs/panda/motion.py) checks Cartesian targets for `move_l`, `move_xyzyaw` and `solve_ik`. The [environment](../src/simple_rua_envs/panda/environment.py) gives the agent those bounds at startup. A target within the bounds can still fail IK. `move_j` checks seven joint angles against the robot's joint limits.
 - **Top-down motion.** Entry tilt must be at most 10°. Yaw runs from −180° to 180° counterclockwise about +z. At zero the quaternion is `[0, 1, 0, 0]` and the jaws open along y. Both grippers use a TCP 103.4 mm along the hand's +z axis.
-- **Feedback.** `get_robot_state` returns the TCP pose, yaw, tilt, joint angles and limits, gripper type, current and maximum finger gap, and contact flags. Contact alone does not guarantee a stable grasp.
+- **Feedback.** `state` includes seven joint angles, TCP `xyz`, `quat_wxyz` and the measured finger gap `width`. It also includes `yaw_deg` when the TCP is within 10° of top-down. Check the image and measured gap to assess a grasp.
 
 The [cube policy](../src/simple_rua_envs/pick_place/policy.py) explicitly lifts, carries and lowers the TCP in one call.
 
