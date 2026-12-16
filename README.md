@@ -12,7 +12,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/hero.gif" width="880" alt="Codex uses a Panda arm to rearrange a vanity table until it matches the goal image">
+  <picture>
+    <source type="image/avif" srcset="docs/media/hero.avif">
+    <img src="docs/media/hero.webp" width="880" alt="Codex uses a Panda arm to rearrange a vanity table until it matches the goal image">
+  </picture>
   <br>
   <sub>Codex tidies the bundled <code>oi_0777</code> vanity table from one goal image. 4 min 26 s of task time, shown at 20×.</sub>
 </p>
@@ -92,7 +95,10 @@ gripper(0.06)
 
 </td>
 <td valign="top" width="280">
-<img src="docs/media/pick-place.gif" width="280" alt="A Panda arm picks up a red cube and places it on the target">
+<picture>
+  <source type="image/avif" srcset="docs/media/pick-place.avif">
+  <img src="docs/media/pick-place.webp" width="280" alt="A Panda arm picks up a red cube and places it on the target">
+</picture>
 <br><sub>Scripted Pick &amp; Place with the same robot tools</sub>
 </td>
 </tr>
@@ -153,10 +159,6 @@ output/<run>/
 
 ## Bring your own benchmark
 
-<table>
-<tr>
-<td valign="top">
-
 An environment is a plain Python class. SimpleRUA imports its factory by name, so there is nothing to register and nothing to fork. Here's the interface in outline.
 
 ```python
@@ -186,28 +188,29 @@ def make(task_id=None, **options):
     return MyBench(task_id, **options)
 ```
 
-</td>
-<td valign="top" width="400">
-<img src="docs/media/planar-arm.gif" width="400" alt="Annotated replay of Codex steering a two-link planar arm across three pads while the score rises">
-<br><sub>The <a href="examples/planar_arm.py">planar arm</a> lives outside the package in about 200 lines. Codex finishes it in 29 s.</sub>
-</td>
-</tr>
-</table>
-
 ```sh
 simple-rua run --env my_benchmark:make --task my_task --config '{"seed":42}' --agent codex
 ```
 
 The environment decides what success means. An `Evaluation` carries `success`, any custom `metrics`, and an optional `terminated` flag to end the episode early. The agent's exit code is kept separate from task success. See [architecture](docs/architecture.md) and [environment reports](docs/evaluation.md) for timing rules and file formats.
 
+<p align="center">
+  <picture>
+    <source type="image/avif" srcset="docs/media/planar-arm.avif">
+    <img src="docs/media/planar-arm.webp" width="800" alt="Annotated replay of Codex steering a two-link planar arm across three pads while the score rises">
+  </picture>
+  <br>
+  <sub>The <a href="examples/planar_arm.py">planar arm</a> lives outside the package in about 200 lines. Codex finishes it in 29 s.</sub>
+</p>
+
 ## Bundled environments
 
 | | | |
 |---|---|---|
-| **Pick & Place**<br>`toy_pick_place` | <img src="docs/media/pick-place.gif" width="300" alt="Pick and place"> | Lift one cube and place it on the target. Scored automatically for lift, release and settling. |
+| **Pick & Place**<br>`toy_pick_place` | <picture><source type="image/avif" srcset="docs/media/pick-place.avif"><img src="docs/media/pick-place.webp" width="300" alt="Pick and place"></picture> | Lift one cube and place it on the target. Scored automatically for lift, release and settling. |
 | **OrganizeIt**<br>`oi_0777` | <img src="docs/media/task-oi_0777.jpg" width="300" alt="Start and goal for a vanity table"> | Rearrange a mirror, perfumes and skincare bottles to match the goal image. Reviewed visually. |
 | **OrganizeIt**<br>`oi_0636` | <img src="docs/media/task-oi_0636.jpg" width="300" alt="Start and goal for a desk"> | Stack the notebooks and put the pen in its holder. Reviewed visually. |
-| **Planar Arm**<br>`planar_calibration` | <img src="docs/media/planar-arm.gif" width="300" alt="Planar arm"> | Visit three pads in order, following text instructions only. CPU only, scored live. Ships in `examples/`. |
+| **Planar Arm**<br>`planar_calibration` | <picture><source type="image/avif" srcset="docs/media/planar-arm.avif"><img src="docs/media/planar-arm.webp" width="300" alt="Planar arm"></picture> | Visit three pads in order, following text instructions only. CPU only, scored live. Ships in `examples/`. |
 
 The Panda tasks run in SAPIEN and need an NVIDIA GPU with a working Vulkan driver. Their assets ship with the repo, so there is no dataset to download.
 
