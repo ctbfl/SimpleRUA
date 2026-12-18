@@ -24,7 +24,7 @@
 
 SimpleRUA hands a coding agent a robot arm and gets out of the way. There are no grasp macros, no hidden planner and no privileged object poses. The agent sees pixels, calls a handful of motion primitives and gets back what really happened.
 
-Clone it, point your own Codex at a messy table, and watch it clean up.
+Run Codex, Claude Code, DeepSeek Harness, Qwen Code or Antigravity CLI on the same robot.
 
 <table>
 <tr>
@@ -119,9 +119,9 @@ See the [tool reference](docs/primitives.md) for the shared interface and exampl
   <img src="docs/media/architecture.png" width="880" alt="Agent talks MCP to SimpleRUA, SimpleRUA drives any environment through stream and execute, and every run is recorded to one folder">
 </p>
 
-You launch an episode with the `simple-rua` CLI. Codex and scripted policies call robot tools over MCP. SimpleRUA keeps the task clock and records the run. The environment owns the robot, the scene and the scoring.
+You launch an episode with the `simple-rua` CLI. Native agents and scripted policies call robot tools over MCP. SimpleRUA keeps the task clock and records the run. The environment owns the robot, the scene and the scoring.
 
-Codex starts with the task (text, a goal image or both), the robot specifications and the first live camera image with its measured state. Each observation includes a PNG path relative to the run's `work/` folder, where Codex can save crops. Scores go to the recorder and never to the agent.
+Each agent starts with the task (text, a goal image or both), the robot specifications and the first live camera image with its measured state. Each observation includes a PNG path relative to the run's `work/` folder, where the agent can save crops. Scores go to the recorder and never to the agent.
 
 ## Real time, not turn-based
 
@@ -221,19 +221,31 @@ simple-rua run --env pick_place                                  # scripted, no 
 simple-rua run --env organize_it --task oi_0777 --agent codex --effort medium
 ```
 
-## Run with Codex
+## Run with a native CLI
 
-Install and sign in to the [Codex CLI](https://github.com/openai/codex). The sandboxed shell needs a systemd user session and Landlock ABI 6 or newer.
+Install the selected CLI on your `PATH` and run `simple-rua doctor` to check discovery. The sandboxed shell needs Linux x86-64, a systemd user session and Landlock ABI 6 or newer. Each episode starts a fresh session.
 
-| Option | |
-|---|---|
-| `--agent codex` | Use Codex instead of the scripted policy |
-| `--model`, `--effort` | Any model your Codex CLI can use, with `low` to `xhigh` reasoning effort |
-| `--gripper` | Panda hand: `linear140` (default, 140 mm) or `panda80` (original Franka hand) |
-| `--detach` | Keep running under user systemd after the terminal closes |
+| Agent | Setup | Opening images |
+|---|---|---|
+| `codex` | Sign in to Codex CLI | PNG attachments |
+| `claude` | Sign in to Claude Code or set `ANTHROPIC_API_KEY` | PNG attachments |
+| `dsh` | Set `DEEPSEEK_API_KEY` for DeepSeek Harness | Robot image tools |
+| `qwen` | Set `QWEN_BASE_URL` and `DASHSCOPE_API_KEY` for Qwen Code | Robot image tools |
+| `agy` | Set `GEMINI_API_KEY` or use the SSH login mode described in the [agent guide](docs/agents.md) | Robot image tools or native file reads |
+
+Specify a vision-capable model available to your account. Codex can use its default model and accepts `--effort` from `low` to `xhigh`. The other CLIs require `--model` and use their native effort settings.
+
+```sh
+simple-rua run --env organize_it --task oi_0777 --agent claude --model "$CLAUDE_MODEL"
+simple-rua run --env organize_it --task oi_0777 --agent dsh --model "$DEEPSEEK_MODEL"
+simple-rua run --env organize_it --task oi_0777 --agent qwen --model "$QWEN_MODEL"
+simple-rua run --env organize_it --task oi_0777 --agent agy --model "$GEMINI_MODEL"
+```
+
+Use `--detach` to keep running under user systemd. Panda supports `--gripper linear140` (default, 140 mm) and `--gripper panda80` (80 mm). See [native agents](docs/agents.md) for session handling and the adapter interface.
 
 > [!NOTE]
-> Codex runs send images and tool results to your model provider and may incur charges. Check `trace/` for anything private before sharing a run.
+> Native agents send images and tool results to the configured model endpoint and may incur charges. Check `trace/` for private data before sharing a run.
 
 ## License
 

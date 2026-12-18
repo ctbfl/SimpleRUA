@@ -1,6 +1,6 @@
 # Robot tools
 
-Use the `simple-rua` CLI to start a run. During the run, Codex and [scripted policies](../src/simple_rua/agents/scripted.py) call [robot tools](../src/simple_rua/tools/robot.py) over MCP stdio. For example, `move_j` is an MCP tool. The CLI has no `move_j` subcommand.
+Use the `simple-rua` CLI to start a run. During the run, native agents and [scripted policies](../src/simple_rua/agents/scripted.py) call [robot tools](../src/simple_rua/tools/robot.py) over MCP stdio. For example, `move_j` is an MCP tool. The CLI has no `move_j` subcommand.
 
 ## Shared interface
 
@@ -19,11 +19,11 @@ The harness defines the tool names and argument formats. Each environment select
 | `gripper(width)` | Set the total finger gap in metres. |
 | `execute(actions)` | Run a list of primitives in order. Available when the environment provides sequence validation. |
 | `view_image(path)` | Inspect a PNG in the work or observation directory. |
-| `run(cmd)` | Run a sandboxed shell command in a Codex episode. Only the episode's work directory is writable. |
+| `run(cmd)` | Run a sandboxed shell command in a native agent episode. Only the episode's work directory is writable. |
 
 ## Observations
 
-Codex receives the task, robot specifications and first live observation before its first decision. If a goal image exists, it is the first attachment. The current camera image is always the last attachment. The agent can call `observe` whenever it needs another sample.
+The first prompt contains the task, robot specifications, observation paths and measured state. Codex and Claude Code attach the goal image when present and the live image last. Other [native agents](agents.md) open the PNGs by path or with robot tools. The agent can call `observe` whenever it needs another sample.
 
 Each motion and `observe()` return the same two MCP content items. The first is JSON, the second is the PNG itself. A motion waits for a camera sample at or after the motion ends. The JSON for a two-link arm can look like this.
 

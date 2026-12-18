@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import PACKAGE
-from .agents.codex import codex_command
+from .agents import HARNESSES, Opening
 from .environment import Environment, Event
 from .recording.capture import Recorder, write_line
 from .tools import sandbox
@@ -37,21 +37,22 @@ def save_images(spec, dest, keys=("start", "goal")):
             print(path, flush=True)
 
 
-def collect(proc, trace, agent, log):
-    name = "codex.jsonl" if agent == "codex" else "agent.jsonl"
+def collect(proc, trace, agent, log, harness=None):
+    name = harness.trace_name if harness else "agent.jsonl"
     with (trace / name).open("x") as stream:
         for line in proc.stdout:
             event = json.loads(line)
             stamp = dict(wall_ns=time.time_ns(), mono_ns=time.monotonic_ns())
             write_line(stream, dict(**stamp, event=event))
-            item = event.get("item", {})
-            if event["type"] == "message":
+            if harness is None:
                 log("message", source=agent, text=event["text"], **stamp)
-            elif event["type"] == "item.completed" and item.get("type") == "agent_message":
-                log("message", source=agent, text=item["text"], phase=item.get("phase"), **stamp)
-            elif event["type"] in {"error", "turn.failed"}:
-                log("agent.error", source=agent, info=event, **stamp)
-                print(event, file=sys.stderr)
+                continue
+            for update in harness.events(event):
+                if update["event"] not in ("message", "agent.error"):
+                    raise ValueError(f"Unexpected harness event {update['event']!r}")
+                log(source=agent, **update, **stamp)
+                if update["event"] == "agent.error":
+                    print(event, file=sys.stderr)
     return proc.wait()
 
 
@@ -94,7 +95,7 @@ def termination(stop):
             signal.signal(signum, handler)
 
 
-def supervise(out, env, agent, policy, model, effort, cleanup):
+def supervise(out, env, agent, policy, model, effort, cleanup, *, harness=None):
     spec, trace = env.spec, out / "trace"
     stop, lock = threading.Event(), threading.Lock()
     proc = None
@@ -109,13 +110,15 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
         elif source == agent and event == "message":
             print(fields["text"], flush=True)
 
-    bridge = Bridge(out, env, log, shell=agent == "codex")
+    if harness is not None and harness.name != agent:
+        raise ValueError("Harness does not match the requested agent")
+    bridge = Bridge(out, env, log, shell=harness is not None)
     if agent == "scripted":
         policy = policy or spec.policy
         if not policy:
-            raise ValueError("No scripted policy for this task. Use --agent codex or --policy module:function")
+            raise ValueError("No scripted policy for this task. Supply a harness or --policy module:function")
         cmd = [sys.executable, "-uB", "-m", "simple_rua.agents.scripted", str(out), policy, *sorted(bridge.allowed)]
-    elif agent == "codex":
+    elif harness is not None:
         sandbox.check(out)
     else:
         raise ValueError(f"Unknown agent {agent!r}")
@@ -135,8 +138,17 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
                 recorder.append(sample, bridge.publish)
                 if proc is None:
                     initial = bridge.observe(0, initial=sample)["data"]
-                    if agent == "codex":
-                        cmd = codex_command(out, spec, bridge.allowed, initial, model, effort)
+                    proc_env = dict(os.environ, TMPDIR=str(out), PYTHONPATH=source_path())
+                    proc_stdin = subprocess.DEVNULL
+                    if harness is not None:
+                        opening = Opening(invocation["instruction"], invocation["robot"], tuple(invocation["tools"]),
+                                          initial, "../obs/goal.png" if invocation["goal"] else None)
+                        launch = harness.prepare(opening)
+                        cmd, proc_env = launch.argv, launch.env
+                        invocation["image_delivery"] = launch.image_delivery
+                        if launch.stdin is not None:
+                            proc_stdin = cleanup.enter_context(launch.stdin.open("rb"))
+                            invocation["stdin"] = str(launch.stdin.relative_to(out))
                     invocation.update(argv=cmd, initial_observation=initial)
                     (trace / "invocation.json").write_text(json.dumps(invocation, indent=2, allow_nan=False))
                 if sample.evaluation and sample.evaluation.terminated:
@@ -145,11 +157,10 @@ def supervise(out, env, agent, policy, model, effort, cleanup):
                     break
                 if proc is None and not stop.is_set():
                     log("agent.start", source=agent)
-                    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
-                                            cwd=out / "work" if agent == "codex" else None,
-                                            start_new_session=True, text=True, env=dict(
-                                                os.environ, TMPDIR=str(out), PYTHONPATH=source_path()))
-                    future = pool.submit(collect, proc, trace, agent, log)
+                    proc = subprocess.Popen(cmd, stdin=proc_stdin, stdout=subprocess.PIPE, stderr=err,
+                                            cwd=out / "work" if agent != "scripted" else None,
+                                            start_new_session=True, text=True, env=proc_env)
+                    future = pool.submit(collect, proc, trace, agent, log, harness)
                     future.add_done_callback(lambda _: stop.set())
             if not stop.is_set():
                 raise RuntimeError("Environment stream ended without termination or agent exit")
@@ -182,7 +193,14 @@ def run_episode(env: Environment, *, output=Path("output"), agent="scripted", po
         for name in ("work", "obs", "trace", "video"):
             (out / name).mkdir(mode=0o700)
         save_images(env.spec, out / "obs", keys=("goal",))
-        result = supervise(out, env, agent, policy, model, effort, cleanup)
+        harness = None
+        if agent != "scripted":
+            if agent not in HARNESSES:
+                raise ValueError(f"Unknown agent {agent!r}")
+            if policy:
+                raise ValueError("policy requires the scripted agent")
+            harness = HARNESSES[agent](out, model, effort, stack=cleanup)
+        result = supervise(out, env, agent, policy, model, effort, cleanup, harness=harness)
     from .replay.export import build
     build(out, require_mp4=False)
     if result["status"] == "agent_error":
@@ -192,11 +210,11 @@ def run_episode(env: Environment, *, output=Path("output"), agent="scripted", po
     return out
 
 
-def launch_detached(out, argv):
+def launch_detached(out, argv, session_env=()):
     """Run the same CLI in a user service without losing environment options."""
     unit = f"simple-rua-{out.name}"
     log = out / "runner.log"
-    env = [f"--setenv={key}" for key in ("PATH", "CODEX_HOME") if key in os.environ]
+    env = [f"--setenv={key}" for key in ("PATH", *session_env) if key in os.environ]
     subprocess.run([
         "systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}",
         f"--working-directory={Path.cwd()}", f"--setenv=PYTHONPATH={source_path()}",

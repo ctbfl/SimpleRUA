@@ -7,6 +7,8 @@ from contextlib import closing
 from importlib import import_module
 from pathlib import Path
 
+from .agents import HARNESSES
+
 
 def factory(name, task):
     if name and ":" in name:
@@ -35,10 +37,10 @@ def main(argv=None, *, run_dir=None):
         cmd.add_argument("--gripper", help="Shortcut for a gripper environment option")
         cmd.add_argument("--output", type=Path, default=Path("output"))
     run = commands.choices["run"]
-    run.add_argument("--agent", choices=["scripted", "codex"], default="scripted")
+    run.add_argument("--agent", choices=["scripted", *HARNESSES], default="scripted")
     run.add_argument("--policy", help="Scripted MCP policy as module:function")
-    run.add_argument("--model", help="Codex model ID")
-    run.add_argument("--effort", choices=["low", "medium", "high", "xhigh"])
+    run.add_argument("--model", help="Native CLI model ID")
+    run.add_argument("--effort", help="Reasoning effort if the selected CLI supports it")
     run.add_argument("--detach", action="store_true", help="Run under user systemd")
     args = parser.parse_args(argv)
     if args.command == "replay":
@@ -59,7 +61,8 @@ def main(argv=None, *, run_dir=None):
         for program in ("ffmpeg", "ffprobe"):
             if not shutil.which(program):
                 parser.error(f"Missing {program}")
-        print("Codex CLI (optional)", shutil.which("codex"))
+        for name in HARNESSES:
+            print(name, "CLI (optional)", shutil.which(name))
         if args.env:
             print("Environment factory", factory(args.env, None))
         return 0
@@ -73,13 +76,21 @@ def main(argv=None, *, run_dir=None):
         args.config["gripper"] = args.gripper
     task = args.task or args.task_id
     if args.command == "run":
-        if args.agent == "scripted" and (args.model or args.effort):
-            parser.error("Use --agent codex with --model or --effort")
-        if args.agent == "codex" and args.policy:
-            parser.error("--policy requires --agent scripted")
+        adapter = HARNESSES.get(args.agent)
+        if adapter is None:
+            if args.model or args.effort:
+                parser.error("--model and --effort require a native agent")
+        else:
+            if args.policy:
+                parser.error("--policy requires --agent scripted")
+            try:
+                adapter.options(args.model, args.effort)
+            except ValueError as error:
+                parser.error(str(error))
         if args.detach:
             argv.remove("--detach")
-            return launch_detached(new_folder(args.output, task or args.env or "run"), argv)
+            return launch_detached(new_folder(args.output, task or args.env or "run"), argv,
+                                   adapter.session_env if adapter else ())
     env = factory(args.env, task)(task, **args.config)
     if args.command == "render":
         with closing(env):

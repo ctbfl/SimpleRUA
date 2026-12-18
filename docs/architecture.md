@@ -3,7 +3,7 @@
 SimpleRUA runs a robot agent, records a continuous camera stream and makes the episode inspectable offline. An environment owns its task, robot, simulator, scoring rules and termination conditions. Image goals are optional.
 
 ```text
-           Codex or a trusted scripted policy
+           Native CLI or trusted scripted policy
                            │ MCP stdio
                    robot tool adapter
                            │ per-run control socket
@@ -26,7 +26,7 @@ SimpleRUA runs a robot agent, records a continuous camera stream and makes the e
 | [environment.py](../src/simple_rua/environment.py) | The public Python protocol and records passed across it |
 | [runner.py](../src/simple_rua/runner.py) | Start the environment stream before the agent, run one episode, drain workers and finalize the recording |
 | [tools](../src/simple_rua/tools/) | MCP schemas, local control bridge, latest public observation and sandboxed tools |
-| [agents](../src/simple_rua/agents/) | Launch Codex or a trusted MCP baseline and collect public messages |
+| [agents](../src/simple_rua/agents/) | Launch a [native CLI](agents.md) or a trusted MCP baseline and collect public messages |
 | [recording](../src/simple_rua/recording/) | Clock mapping, RGB encoding, frame index and environment reports |
 | [replay](../src/simple_rua/replay/) | Check timestamps, assemble the timeline, serve the web viewer and export an annotated MP4 |
 | [pick_place](../src/simple_rua_envs/pick_place/) | Cube scene, goal, fixed demo policy and lift, release and settling rules |
@@ -89,12 +89,12 @@ Use a single host monotonic clock in nanoseconds for all samples and events. Kee
 
 For each accepted motion, assign a consecutive step starting at one. Emit `Event("motion.begin", tick, dict(step=step, tool=name, points=points))` when execution begins, optional `motion.waypoint` events with `step` and a one-based `index`, then `motion.end` with `step` and `motion`. Return the same step and end tick. Provide fresh pixels at or after that tick. Frame fields `step` and `moving` describe activity at capture time. The [external example](../examples/planar_arm.py) implements this with a queue.
 
-The environment owns every key in `Frame.state`. Codex gets the first streamed RGB frame and its state together at startup. `TaskSpec.start` supplies the preview for `render` and the expected recording dimensions. During a run the bridge uses frames with fresh pixels for observations. To display the measured finger gap in replay, set `Frame.gripper_gap_m` in metres. Other environments can omit it. The recorder never derives a gap from a key such as `width`.
+The environment owns every key in `Frame.state`. Each native agent gets the first streamed RGB frame and its state together at startup. `TaskSpec.start` supplies the preview for `render` and the expected recording dimensions. During a run the bridge uses frames with fresh pixels for observations. To display the measured finger gap in replay, set `Frame.gripper_gap_m` in metres. Other environments can omit it. The recorder never derives a gap from a key such as `width`.
 
 Session format 3 stores `Event.data` under `data` alongside the event name, timestamp, tick and source. Use `Event("message", tick, {"text": "Calibration complete"})` for a public environment update in the web event log. Custom events stay in the trace. Reserve `motion.*` for the motion protocol and paired `<cause>.pause` and `<cause>.resume` events for [task clock pauses](evaluation.md).
 
 ## Data boundaries
 
-The trusted controller can access native poses for rendering and scoring. Only public robot measurements belong in `Frame.state` and tool responses. Keep scoring data in `Frame.evaluation`. The agent receives camera images and public task information. In Codex runs the shell can write only to `work/` and read observations in `obs/`. The browser serves an allowlist of recording assets. It never loads the environment or raw agent logs.
+The trusted controller can access native poses for rendering and scoring. Only public robot measurements belong in `Frame.state` and tool responses. Keep scoring data in `Frame.evaluation`. The agent receives camera images and public task information. In native runs the sandboxed shell can write only to `work/` and read observations in `obs/`. The browser serves an allowlist of recording assets. It never loads the environment or raw agent logs.
 
 For timing details and the recording format, see [evaluation and recording](evaluation.md).
