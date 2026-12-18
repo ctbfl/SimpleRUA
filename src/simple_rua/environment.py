@@ -89,6 +89,7 @@ class MotionResult:
     end_tick: int
     motion: str = "completed"
     waypoint: int = 1
+    detail: str = ""
 
 
 class Environment(Protocol):

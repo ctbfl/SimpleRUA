@@ -119,6 +119,52 @@ assert not {'sapien', 'cv2', 'simple_rua_envs', 'mcp', 'av', 'numpy'} & sys.modu
 
 @unittest.skipUnless(os.environ.get("SIMPLE_RUA_GPU_TESTS") == "1", "requires a GPU and simulator")
 class SimulationTests(unittest.TestCase):
+    def test_panda_retraces_measured_joints_once_at_the_wrist_limit(self):
+        from types import SimpleNamespace
+        import numpy as np
+        from simple_rua_envs.panda.physics import Physics
+        from simple_rua_envs.panda.robot import DEFAULT_GRIPPER
+        from simple_rua_envs.pick_place.env import PickPlace
+
+        scene = PickPlace.load(TASKS / "toy_pick_place")
+        published = SimpleNamespace(value=-1)
+        retreats, measured = [], []
+
+        def receive(row):
+            if isinstance(row, dict):
+                published.value = row["tick"]
+            elif row.kind == "motion.backtrack":
+                retreats.append(row)
+
+        stop = threading.Event()
+        robot = Physics(scene, DEFAULT_GRIPPER, SimpleNamespace(send=receive), published, stop)
+        system = scene.scene.physx_system
+        self.assertFalse(system.config.enable_tgs)
+        self.assertEqual(robot.arm.solver_position_iterations, 255)
+        for body in [*robot.arm.links, *system.rigid_dynamic_components]:
+            for shape in body.collision_shapes:
+                self.assertAlmostEqual(shape.contact_offset, .002)
+
+        def load():
+            measured.append(robot.arm.qpos[:7].copy())
+            return 49.99 if len(measured) < 40 else 50.
+
+        worker = threading.Thread(target=robot.clock, args=(30,), daemon=True)
+        worker.start()
+        try:
+            with patch.object(robot, "wrist_force", load):
+                result = robot.drive("move_xyzyaw", dict(points=[[.14, .20, .25, 20]]))
+        finally:
+            stop.set()
+            worker.join(3)
+        self.assertEqual(result.motion, "stalled")
+        self.assertIn("50 N", result.detail)
+        self.assertEqual(len(measured), 40)
+        self.assertEqual(len(retreats), 1)
+        event = retreats[0]
+        self.assertEqual(event.tick - event.data["source_tick"], 25)
+        np.testing.assert_allclose(event.data["target"], measured[14], atol=1e-7)
+
     def test_top_down_yaw_and_preflight_use_the_same_tilt_limit(self):
         from simple_rua_envs.panda.physics import Physics
         from simple_rua_envs.panda.robot import DEFAULT_GRIPPER

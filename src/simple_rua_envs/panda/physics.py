@@ -7,10 +7,12 @@ import numpy as np
 
 from simple_rua.environment import Event, MotionResult
 
-from .motion import TOPDOWN_DEG, MotionPlanner, tilt_deg
+from .motion import TOPDOWN_DEG, MotionPlanner, tilt_deg, timed_segment
 from .robot import CAMERA_HZ, GRIPPERS, HOME, PHYSICS_HZ, attach
 
 FINGER_SPEED = .2
+WRIST_LIMIT_N = 50.
+BACKTRACK_TICKS = PHYSICS_HZ // 10
 MAX_PENDING = 3
 CAMERA_TIMEOUT_NS = 5_000_000_000
 
@@ -24,6 +26,12 @@ class Physics:
         self.env, self.gripper = env, gripper
         self.arm, _ = attach(env, gripper, camera=False)
         self.tcp = self.arm.find_link_by_name("panda_hand_tcp")
+        self.hand = self.arm.find_link_by_name("panda_hand")
+        self.sensor = self.hand.joint.pose_in_child
+        # The hand is the root of the gripper and camera subtree.
+        mass = sum(link.mass for link in self.arm.links[self.hand.index:])
+        self.weight = mass * env.scene.physx_system.config.gravity
+        self.history = np.empty((BACKTRACK_TICKS, 7), dtype=np.float32)
         self.origin = np.array([0, 0, env.table["height"]])
         self.planner = MotionPlanner(self.arm, self.tcp, self.origin)
         self.tick = self.step = 0
@@ -165,6 +173,30 @@ class Physics:
         finally:
             self.stop.set()
 
+    def wrist_force(self):
+        # PhysX reports the supporting reaction in the incoming joint frame.
+        reading = self.arm.get_link_incoming_joint_forces()[self.hand.index, :3]
+        rotation = (self.hand.entity_pose * self.sensor).to_transformation_matrix()[:3, :3]
+        return float(np.linalg.norm(rotation @ reading + self.weight))
+
+    def backtrack(self, force, elapsed):
+        job = self.job
+        q = self.arm.qpos[:7]
+        error = np.max(np.abs(q - job["path"][min(elapsed, len(job["path"]))-1]))
+        n = min(self.tick, BACKTRACK_TICKS)
+        indices = (self.tick - 1 - np.arange(n)) % BACKTRACK_TICKS
+        # Replay measured joints in reverse, easing in and out within velocity limits.
+        path = timed_segment(np.vstack((q, self.history[indices])))
+        velocity = np.diff(path, axis=0, prepend=q[None, :]) * PHYSICS_HZ
+        velocity[-1] = 0
+        interrupted = job["index"] + 1
+        self.mark("motion.backtrack", step=self.step, waypoint=interrupted, force_n=force,
+                  joint_error_rad=float(error), source_tick=self.tick-n, target=path[-1].tolist(),
+                  duration_ticks=len(path))
+        job.update(start=self.tick, path=path, velocity=velocity, ends=[len(path)], index=0,
+                   interrupted=interrupted, detail=f"Wrist force {force:.1f} N reached the {WRIST_LIMIT_N:g} N "
+                   f"limit. Commanded one retreat to the pose from {1000*n/PHYSICS_HZ:g} ms earlier")
+
     def waypoint(self, elapsed):
         job, arm = self.job, self.arm
         i = job["index"]
@@ -175,9 +207,10 @@ class Physics:
         if final and elapsed-end < 75:
             if gripping or error > .01 or np.max(np.abs(arm.qvel[:7])) > .04:
                 return
-        motion = "completed" if error <= .06 else "stalled"
+        motion = "completed" if "interrupted" not in job and error <= .06 else "stalled"
+        waypoint = job.get("interrupted", i+1)
         measured = self.measure()
-        self.mark("motion.waypoint", step=self.step, index=i+1, measured=measured, motion=motion)
+        self.mark("motion.waypoint", step=self.step, index=waypoint, measured=measured, motion=motion)
         if motion == "stalled":
             for joint, value in zip(job["joints"], arm.qpos[:7], strict=True):
                 joint.set_drive_target(value)
@@ -185,7 +218,7 @@ class Physics:
         elif not final:
             job["index"] += 1
             return
-        job["result"] = MotionResult(self.step, self.tick, motion, i+1)
+        job["result"] = MotionResult(self.step, self.tick, motion, waypoint, job.get("detail", ""))
         self.mark("motion.end", step=self.step, motion=motion, measured=measured)
         self.job = None
         self.lock.notify_all()
@@ -216,6 +249,29 @@ class Physics:
                 raise TimeoutError(f"Camera failed to drain at tick {self.tick}")
         return self.mark("camera.resume", published_tick=self.published.value) - begin
 
+    def advance(self):
+        self.history[self.tick % BACKTRACK_TICKS] = self.arm.qpos[:7]
+        job = self.job
+        if job:
+            elapsed = self.tick + 1 - job["start"]
+            if elapsed <= len(job["path"]):
+                pos, vel = job["path"][elapsed-1], job["velocity"][elapsed-1]
+                for joint, p, v in zip(job["joints"], pos, vel, strict=True):
+                    joint.set_drive_target(p)
+                    joint.set_drive_velocity_target(v)
+        self.arm.qf = self.arm.compute_passive_force()
+        self.env.scene.step()
+        self.tick += 1
+        if not job:
+            return
+        if job["tool"] != "gripper" and "interrupted" not in job:
+            force = self.wrist_force()
+            if force >= WRIST_LIMIT_N:
+                self.backtrack(force, elapsed)
+                return
+        if elapsed >= job["ends"][job["index"]]:
+            self.waypoint(elapsed)
+
     def clock(self, camera_hz):
         paused_ns, frame = 0, 1
         start = self.sample(0)
@@ -230,19 +286,7 @@ class Physics:
                     frame += 1
                     paused_ns += self.drain()
                     continue
-                job = self.job
-                if job:
-                    elapsed = self.tick + 1 - job["start"]
-                    if elapsed <= len(job["path"]):
-                        pos, vel = job["path"][elapsed-1], job["velocity"][elapsed-1]
-                        for joint, p, v in zip(job["joints"], pos, vel, strict=True):
-                            joint.set_drive_target(p)
-                            joint.set_drive_velocity_target(v)
-                self.arm.qf = self.arm.compute_passive_force()
-                self.env.scene.step()
-                self.tick += 1
-                if job and elapsed >= job["ends"][job["index"]]:
-                    self.waypoint(elapsed)
+                self.advance()
 
 
 def run(load, directory, gripper, output, published, stop, commands, camera_hz):

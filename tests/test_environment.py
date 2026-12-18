@@ -44,7 +44,7 @@ async def run_sequence(call, update):
     tools = json.loads((await call("get_robot_spec")).content[0].text)
     assert "joint_limits" in tools
     result = await call("execute", actions=[
-        {"tool": "move_j", "points": [[0, 1]]},
+        {"tool": "move_j", "points": [[0, 1], [1, 1]]},
         {"tool": "gripper", "width": 0},
     ])
     info = json.loads(result.content[0].text)
@@ -127,7 +127,7 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(list(replies), ["get_robot_state", "move_j", "observe", "view_image"])
             reply = replies["move_j"]
             self.assertEqual(reply["data"]["state"], measurements)
-            self.assertIn("stalled at waypoint 1", reply["data"]["error"])
+            self.assertIn("stalled while moving from the starting pose to waypoint 1", reply["data"]["error"])
             self.assertEqual(replies["observe"]["data"], dict(image_path="../obs/look-3.png", state=measurements))
             self.assertTrue((root / reply["image"]).is_file())
             for name in ("../trace/view-4.png", "../obs/../trace/view-4.png", str(root / reply["image"])):
@@ -139,7 +139,7 @@ class EnvironmentTests(unittest.TestCase):
         env = make()
         env.spec = replace(env.spec, fps=1, tools=("move_j", "gripper"))
         calls, events = [], []
-        actions = [dict(tool="move_j", points=[[0, 1]]), dict(tool="gripper", width=0)]
+        actions = [dict(tool="move_j", points=[[0, 1], [1, 1]]), dict(tool="gripper", width=0)]
 
         def validate(items):
             self.assertEqual(items, actions)
@@ -151,7 +151,9 @@ class EnvironmentTests(unittest.TestCase):
             calls.append(tool)
             step = len(calls)
             bridge.publish(Frame(step, env.spec.start, args))
-            return MotionResult(step, step, motion="stalled" if status == "stalled" else "completed")
+            if status == "stalled":
+                return MotionResult(step, step, "stalled", waypoint=2)
+            return MotionResult(step, step)
 
         env.validate_actions, env.execute = validate, execute
         with tempfile.TemporaryDirectory() as folder:
@@ -172,7 +174,8 @@ class EnvironmentTests(unittest.TestCase):
             status = "stalled"
             reply = bridge.call("execute", {"actions": actions})
             self.assertEqual(calls, ["move_j"])
-            self.assertIn("stalled", reply["data"]["error"])
+            self.assertEqual(reply["data"]["error"], "Action 1 (move_j) stalled while moving from "
+                             "waypoint 1 to waypoint 2. No later actions ran.")
             self.assertTrue((root / reply["image"]).exists())
             calls.clear()
             status = "drift"
@@ -180,7 +183,7 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(calls, ["move_j"])
             self.assertIn("Action 2 (gripper) failed", reply["data"]["error"])
             self.assertIn("Pose changed", reply["data"]["error"])
-            self.assertEqual(reply["data"]["state"], {"points": [[0, 1]]})
+            self.assertEqual(reply["data"]["state"], {"points": actions[0]["points"]})
 
     def test_slow_encoder_does_not_block_the_next_observation(self):
         from examples.planar_arm import make

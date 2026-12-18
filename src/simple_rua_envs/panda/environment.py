@@ -10,6 +10,7 @@ from . import physics
 from .motion import MAX_ABS_X, MAX_ABS_Y, MAX_Z, MIN_Z, TOPDOWN_DEG
 from .robot import (
     CAMERA_HZ,
+    CONTACT_OFFSET_M,
     GRIPPERS,
     PHYSICS_HZ,
     RT_DEPTH,
@@ -29,7 +30,9 @@ def robot_spec(arm, gripper):
                     "width is the measured total finger gap. Allow clearance for fingers and palm. "
                     "Yaw is CCW about +z in degrees [-180,180]. At zero, quat_wxyz=[0,1,0,0], jaws open along y. "
                     f"yaw_deg is provided when move_xyzyaw can start (within {TOPDOWN_DEG}° of top-down). "
-                    "Specify every waypoint. No automatic lift or obstacle avoidance. Check grasps visually.",
+                    "Specify every waypoint. No automatic lift or obstacle avoidance. Check grasps visually. "
+                    f"Arm motion stalls at {physics.WRIST_LIMIT_N:g} N wrist load and retraces the last "
+                    f"{physics.BACKTRACK_TICKS / PHYSICS_HZ:g} s once.",
         joint_limits=arm.qlimits[:7].astype(float).round(7).tolist(),
         gripper=hand,
         workspace=dict(x=[-MAX_ABS_X, MAX_ABS_X], y=[-MAX_ABS_Y, MAX_ABS_Y], z=[MIN_Z, MAX_Z]),
@@ -59,10 +62,15 @@ class Panda:
         # Only the renderer ever loads the goal poses. The worker starts from scratch.
         self.arrange_goal(self.scene)
         goal = observe(self.scene.scene, self.camera)
+        contact_physics = dict(solver="tgs" if self.scene.scene.physx_system.config.enable_tgs else "pgs",
+                               position_iterations=self.arm.solver_position_iterations,
+                               contact_offset_m=CONTACT_OFFSET_M, wrist_limit_n=physics.WRIST_LIMIT_N,
+                               backtrack_ticks=physics.BACKTRACK_TICKS)
         self.spec = TaskSpec(directory.name, self.instruction, robot_spec(self.arm, gripper), start,
                              camera_hz, goal, policy=self.policy,
                              metadata=dict(gripper=gripper, max_width=GRIPPERS[gripper],
                                            physics_hz=PHYSICS_HZ, camera_hz=camera_hz,
+                                           contact_physics=contact_physics,
                                            rt_samples=RT_SAMPLES, rt_depth=RT_DEPTH))
 
     def validate_actions(self, actions):

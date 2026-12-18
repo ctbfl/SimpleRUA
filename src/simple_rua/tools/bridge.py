@@ -105,8 +105,14 @@ class Bridge:
             last = result
             meta.update(step=result.step, motion=result.motion, waypoint=result.waypoint)
             if result.motion != "completed":
-                error = (f"Action {index} ({name}) {result.motion} at waypoint {result.waypoint}. "
-                         "No later actions ran.")
+                error = f"Action {index} ({name}) {result.motion}"
+                if "points" in args:
+                    target = result.waypoint
+                    start = "the starting pose" if target == 1 else f"waypoint {target - 1}"
+                    error += f" while moving from {start} to waypoint {target}"
+                if result.detail:
+                    error += f". {result.detail}"
+                error += ". No later actions ran."
                 break
         reply = self.observe(key, last.end_tick, last.step)
         if error:

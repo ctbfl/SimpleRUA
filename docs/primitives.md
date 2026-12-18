@@ -74,3 +74,11 @@ await call("move_xyzyaw", points=[[-.13, .04, .18, 0], [.13, .04, .18, 0], [.13,
 ```
 
 Panda validates the entire waypoint list before moving. A bad later point rejects the whole call. The agent plans lifts, grasps and obstacle clearance.
+
+### Panda contact and stall reports
+
+The bundled Panda scenes run at 250 Hz with the PhysX PGS solver. The arm uses 255 position iterations. Collision shapes on the arm and movable bodies use a 2 mm contact offset. See `metadata.contact_physics` in the invocation record for the settings of a run.
+
+Pushing and grasping can involve contact. During arm motion the controller samples wrist reaction force at each physics step, compensating for the weight of the hand assembly. Acceleration still contributes to the measured load. At 50 N or above it records `motion.backtrack` and commands one retreat along the last 100 ms of measured joint positions, or the available history if shorter. The retreat keeps the gripper command and does not recheck the force. A standalone gripper command does not trigger a retreat.
+
+The tool returns `stalled` with the interrupted segment, the measured state and a new camera image. For example, a stall while moving from waypoint 1 to waypoint 2 cancels the remaining waypoints and any later actions in the batch. A waypoint tracking error greater than 0.06 rad also stops the sequence, without commanding a retreat.

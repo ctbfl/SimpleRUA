@@ -13,6 +13,8 @@ GRIPPERS = {"linear140": 0.14, "panda80": 0.08}  # Maximum total gap in metres.
 HOME = np.r_[[0.68, -0.4, 0, -2, 0, 1.6, np.pi / 4], np.full(2, GRIPPERS[DEFAULT_GRIPPER] / 2)]
 WIDTH, HEIGHT = 960, 720  # Preserve the 4:3 field of view.
 PHYSICS_HZ = 250
+POSITION_ITERATIONS = 255
+CONTACT_OFFSET_M = .002
 CAMERA_HZ = 30
 RT_SAMPLES, RT_DEPTH = 4, 3
 
@@ -60,6 +62,11 @@ def attach(env, gripper, *, camera):
     if gripper == "linear140":
         install_linear140(builder)
     arm = builder.build()
+    # Resolve contacts between the driven arm, light objects and the tabletop.
+    arm.set_solver_position_iterations(POSITION_ITERATIONS)
+    for body in [*arm.links, *scene.physx_system.rigid_dynamic_components]:
+        for shape in body.collision_shapes:
+            shape.set_contact_offset(CONTACT_OFFSET_M)
     if arm.dof != 9 or not np.allclose(arm.qlimits[7:], [0, stroke]):
         raise ValueError(f"Unexpected {gripper} finger limits: {arm.qlimits[7:]}")
     # The flared back of the Panda base extends farther than its front.

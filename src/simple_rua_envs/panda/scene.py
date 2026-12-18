@@ -35,7 +35,16 @@ def create_table(scene, length, width, height, thickness, material=None):
 def create_scene(hz):
     sapien.render.set_camera_shader_dir("rt")
     sapien.render.set_ray_tracing_denoiser("optix")
-    scene = sapien.Scene()
+    # Use PGS for light objects squeezed against the table. SAPIEN's scene
+    # defaults are process-wide, so restore them immediately after creation.
+    defaults = sapien.physx.get_scene_config()
+    config = sapien.physx.get_scene_config()
+    config.enable_tgs = False
+    sapien.physx.set_scene_config(config)
+    try:
+        scene = sapien.Scene()
+    finally:
+        sapien.physx.set_scene_config(defaults)
     scene.set_timestep(1 / hz)
     scene.add_ground(0)
     scene.default_physical_material = scene.create_physical_material(.5, .5, 0)
