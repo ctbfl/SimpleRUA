@@ -37,6 +37,31 @@ tail -f "$RUN/trace/metrics.jsonl"
 
 Each record adds the task ID, tick, epoch nanoseconds, task and paused seconds, step and motion flag. Report frequency is controlled by the environment. The bundled examples publish one report per camera sample.
 
+## Optional trajectory archive
+
+Install `simple-rua[trajectory]` to archive or replay Parquet recordings.
+The live recorder and JSONL replays need no additional dependency. After
+closing a successful run with one evaluation per frame and a consistent
+metric schema, a benchmark can call the recording API.
+
+```python
+from simple_rua.recording.trajectory import write_trajectory
+
+path = write_trajectory(run, extra=measurements, verify=check_sample)
+```
+
+Both keywords are optional. Pass an Arrow table with a matching `tick`
+column and any private sensor columns. The recorder checks ticks and frame
+clocks, writes a temporary Parquet file with Zstd compression and reads
+back each evaluation. For each row, `check_sample(index, row)` may raise
+to reject a private measurement before publication. The API leaves the
+input files in place. The benchmark can retire its live logs after success.
+
+Replay reads `trace/trajectory.parquet` when present and requests only the
+evaluation columns. Keep `video/frames.jsonl` alongside the movie.
+Sparse reports and tasks with changing metric schemas can continue using
+the standard JSONL workflow.
+
 ## Example scoring rules
 
 - [Pick & Place](../src/simple_rua_envs/pick_place/score.py) requires a lift of at least 30 mm, centre within the configured horizontal tolerance and height within 3 mm of rest. Fingers must be clear with a gap over 5 mm wider than the cube. The cube must remain within 1 mm of a fixed position throughout the settling period. The bundled task uses 15 mm horizontal tolerance and 0.5 s settling time.

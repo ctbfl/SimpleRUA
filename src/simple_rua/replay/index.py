@@ -9,6 +9,7 @@ from statistics import median, quantiles
 
 from simple_rua.environment import MOTIONS as ROBOT_MOTIONS
 from simple_rua.recording.clock import task_clock
+from simple_rua.recording.trajectory import read_trajectory
 
 MOTIONS = {*ROBOT_MOTIONS, "move_eef", "move_joint"}  # Include archived tools.
 
@@ -202,7 +203,12 @@ def evaluations(trace, samples):
     """Keep changes exactly where the environment published them."""
     timeline, previous = [], None
     by_tick = {s["tick"]: s for s in samples}
-    for report in rows(trace / "metrics.jsonl"):
+    archive = trace / "trajectory.parquet"
+    if archive.is_file():
+        reports = (report for _, report in read_trajectory(archive, reports_only=True))
+    else:
+        reports = rows(trace / "metrics.jsonl")
+    for report in reports:
         sample = by_tick.get(report["tick"])
         if (not sample or report["wall_ns"] != sample["wall_ns"] or
                 round(report["task_s"] * 1e6) != sample["pts_us"]):
