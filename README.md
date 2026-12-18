@@ -1,14 +1,14 @@
 <h1 align="center">SimpleRUA</h1>
 
 <p align="center">
-  <b>A simple Robot Use Agent.</b><br>
-  Four motion primitives, a clock that never waits, and a replay of every run.
+  <b>Give your favorite coding agent a robot arm.</b><br>
+  Choose your usual CLI with <code>--agent</code>. No separate setup for the camera or robot tools.
 </p>
 
 <p align="center">
-  <img alt="Python 3.11" src="https://img.shields.io/badge/python-3.11-0d9488">
-  <img alt="Linux x86-64" src="https://img.shields.io/badge/platform-linux%20x86--64-0f172a">
-  <a href="LICENSE"><img alt="Code license Apache-2.0" src="https://img.shields.io/badge/code%20license-Apache--2.0-0d9488"></a>
+  <b>Now supported</b><br>
+  <a href="#run-with-a-native-cli"><img src="docs/media/agents-1.svg" width="390" alt="Codex, Claude Code, DeepSeek Harness"></a>
+  <a href="#run-with-a-native-cli"><img src="docs/media/agents-2.svg" width="390" alt="Qwen Code, Antigravity CLI, OpenCode"></a>
 </p>
 
 <p align="center">
@@ -22,9 +22,7 @@
 
 ---
 
-SimpleRUA hands a coding agent a robot arm and gets out of the way. There are no grasp macros, no hidden planner and no privileged object poses. The agent sees pixels, calls a handful of motion primitives and gets back what really happened.
-
-Run Codex, Claude Code, DeepSeek Harness, Qwen Code, Antigravity CLI or OpenCode on the same robot.
+SimpleRUA is a simple Robot Use Agent. Your coding agent sees the camera feed and controls the arm with four motion primitives. After each move, it gets a new image and the measured robot state. It plans each grasp from the pixels, without access to ground-truth object poses.
 
 <table>
 <tr>
@@ -56,6 +54,12 @@ An environment is one class with `stream`, `execute` and `close`. No registratio
 </table>
 
 ## Try it in a minute
+
+<p align="center">
+  <img alt="Python 3.11" src="https://img.shields.io/badge/python-3.11-0d9488">
+  <img alt="Linux x86-64" src="https://img.shields.io/badge/platform-linux%20x86--64-0f172a">
+  <a href="LICENSE"><img alt="Code license Apache-2.0" src="https://img.shields.io/badge/code%20license-Apache--2.0-0d9488"></a>
+</p>
 
 You don't need a GPU, a simulator or a model account. On Linux x86-64, install FFmpeg with libx264 and libass, ffprobe and DejaVu fonts. Run these commands from the repository root in a Python 3.11 virtual environment.
 
@@ -217,13 +221,20 @@ The Panda tasks run in SAPIEN and need an NVIDIA GPU with a working Vulkan drive
 
 ```sh
 pip install -e '.[sim]'
-simple-rua run --env pick_place                                  # scripted, no account needed
-simple-rua run --env organize_it --task oi_0777 --agent codex --effort medium
+simple-rua run --env pick_place  # scripted, no account needed
 ```
 
 ## Run with a native CLI
 
-Install the selected CLI on your `PATH` and run `simple-rua doctor` to check discovery. The sandboxed shell needs Linux x86-64, a systemd user session and Landlock ABI 6 or newer. Each episode starts a fresh session.
+SimpleRUA starts a fresh session of your chosen CLI, connects the robot tools and creates a private workspace for each run. You don't need to edit your CLI's MCP configuration.
+
+With the simulator installed and Codex signed in, run the vanity table demo shown above.
+
+```sh
+simple-rua run --env organize_it --task oi_0777 --agent codex
+```
+
+Install your chosen CLI on `PATH` and run `simple-rua doctor` to check that SimpleRUA can find it. The sandboxed shell needs Linux x86-64, a systemd user session and Landlock ABI 6 or newer.
 
 | Agent | Setup | Opening images |
 |---|---|---|
