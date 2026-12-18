@@ -24,7 +24,7 @@
 
 SimpleRUA hands a coding agent a robot arm and gets out of the way. There are no grasp macros, no hidden planner and no privileged object poses. The agent sees pixels, calls a handful of motion primitives and gets back what really happened.
 
-Run Codex, Claude Code, DeepSeek Harness, Qwen Code or Antigravity CLI on the same robot.
+Run Codex, Claude Code, DeepSeek Harness, Qwen Code, Antigravity CLI or OpenCode on the same robot.
 
 <table>
 <tr>
@@ -232,6 +232,7 @@ Install the selected CLI on your `PATH` and run `simple-rua doctor` to check dis
 | `dsh` | Set `DEEPSEEK_API_KEY` for DeepSeek Harness | Robot image tools |
 | `qwen` | Set `QWEN_BASE_URL` and `DASHSCOPE_API_KEY` for Qwen Code | Robot image tools |
 | `agy` | Set `GEMINI_API_KEY` or use the SSH login mode described in the [agent guide](docs/agents.md) | Robot image tools or native file reads |
+| `opencode` | Install OpenCode v2 and select a model available without login using `provider/model` | PNG attachments |
 
 Specify a vision-capable model available to your account. Codex can use its default model and accepts `--effort` from `low` to `xhigh`. The other CLIs require `--model` and use their native effort settings.
 
@@ -240,6 +241,7 @@ simple-rua run --env organize_it --task oi_0777 --agent claude --model "$CLAUDE_
 simple-rua run --env organize_it --task oi_0777 --agent dsh --model "$DEEPSEEK_MODEL"
 simple-rua run --env organize_it --task oi_0777 --agent qwen --model "$QWEN_MODEL"
 simple-rua run --env organize_it --task oi_0777 --agent agy --model "$GEMINI_MODEL"
+simple-rua run --env organize_it --task oi_0777 --agent opencode --model "$OPENCODE_MODEL"
 ```
 
 Use `--detach` to keep running under user systemd. Panda supports `--gripper linear140` (default, 140 mm) and `--gripper panda80` (80 mm). See [native agents](docs/agents.md) for session handling and the adapter interface.

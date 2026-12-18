@@ -57,14 +57,44 @@ class NativeAgents(unittest.TestCase):
         self.assertNotIn("goal.png", text["text"])
         self.assertEqual(base64.b64decode(image["source"]["data"]), b"start.png")
 
+    def test_opencode(self):
+        adapter = HARNESSES["opencode"](self.out, "opencode/example", None, stack=self.stack)
+        with patch.dict(os.environ, DEEPSEEK_API_KEY="private", OPENCODE_API_KEY="private"):
+            launch = adapter.prepare(self.opening)
+        self.assertNotIn("DEEPSEEK_API_KEY", launch.env)
+        self.assertNotIn("OPENCODE_API_KEY", launch.env)
+        self.assertIn("--standalone", launch.argv)
+        self.assertEqual(launch.argv[-6:], ["--file", "../obs/goal.png", "--file", "../obs/start.png",
+                                           "--", self.opening.prompt(attachments=True)])
+        config = json.loads((adapter.home / ".config/opencode/opencode.json").read_text())
+        self.assertFalse(config["media"]["image"]["auto_resize"])
+        self.assertEqual(config["permissions"], [
+            dict(action="*", resource="*", effect="deny"),
+            dict(action="robot_observe", resource="*", effect="allow"),
+            dict(action="robot_view_image", resource="*", effect="allow"),
+        ])
+        self.assertEqual(list(config["mcp"]["servers"]), ["robot"])
+        self.assertNotIn("providers", config)
+        with self.assertRaises(ValueError):
+            self.adapter("opencode").prepare(self.opening)
+        fixture = HARNESSES["opencode"](self.out, "fixture/vision", None, stack=self.stack,
+                                         test_url="http://127.0.0.1:1")
+        launch = fixture.prepare(Opening("", {}, ("observe",), self.opening.initial, None))
+        self.assertEqual(launch.argv.count("--file"), 1)
+        self.assertNotIn("goal.png", launch.argv[-1])
+        config = json.loads((fixture.home / ".config/opencode/opencode.json").read_text())
+        self.assertEqual(config["providers"]["fixture"]["settings"]["baseURL"], "http://127.0.0.1:1/v1")
+
     def test_errors_and_messages(self):
-        for name in ("claude", "qwen", "dsh", "agy", "codex"):
+        for name in ("claude", "qwen", "dsh", "agy", "codex", "opencode"):
             raw = {"event": "error"} if name == "agy" else {"type": "error"}
             self.assertEqual(list(HARNESSES[name].events(raw)), [dict(event="agent.error", info=raw)])
         content = [{"type": "tool_use"}, {"type": "text", "text": "Done"}]
         for name in ("claude", "qwen"):
             raw = dict(type="assistant", message=dict(content=content))
             self.assertEqual(list(HARNESSES[name].events(raw)), [dict(event="message", text="Done")])
+        raw = dict(type="text", part=dict(text="Done"))
+        self.assertEqual(list(HARNESSES["opencode"].events(raw)), [dict(event="message", text="Done")])
 
     def test_options_and_fixture_origin(self):
         HARNESSES["codex"].options(None, "medium")
