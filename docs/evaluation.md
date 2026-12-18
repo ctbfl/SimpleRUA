@@ -89,3 +89,9 @@ python -m unittest discover -s tests -v
 ```
 
 Only maintainers rebuilding assets need the original dataset, the ManiSkill 3.0.0b20 panda directory, Open3D 0.20, ImageMagick convert, gltfpack 0.25 and @gltf-transform/cli 4.3.0. Use `python scripts/pack_examples.py DATASET PANDA_DIR NEW_DIRECTORY` with a fresh destination. Keep the toy definition in the source tree. Check both camera images and physical behaviour after a rebuild.
+
+To omit the task description and live score from the 2× MP4, run
+`simple-rua export "$RUN" --hide-context`. The web index keeps the full
+instructions and evaluation timeline. The video still shows the goal,
+camera views, public messages and tools. Run `simple-rua export "$RUN"`
+to restore the default overlays.

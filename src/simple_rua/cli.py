@@ -27,7 +27,9 @@ def main(argv=None, *, run_dir=None):
     replay = commands.add_parser("replay", help="Serve recorded runs on localhost")
     replay.add_argument("--port", type=int, default=8765)
     replay.add_argument("--root", type=Path, default=Path("output"))
-    commands.add_parser("export", help="Rebuild the English 2x replay").add_argument("run", type=Path)
+    export = commands.add_parser("export", help="Rebuild the English 2x replay")
+    export.add_argument("run", type=Path)
+    export.add_argument("--hide-context", action="store_true", help="Hide instructions and scores in the MP4")
     for command in ("render", "run"):
         cmd = commands.add_parser(command, help="Render task images" if command == "render" else "Run one episode")
         cmd.add_argument("task_id", nargs="?")
@@ -49,7 +51,7 @@ def main(argv=None, *, run_dir=None):
         return serve(args.port, args.root)
     if args.command == "export":
         from .replay.export import build
-        return build(args.run)
+        return build(args.run, show_context=not args.hide_context)
     if args.command == "doctor":
         from importlib.metadata import PackageNotFoundError, version
         print("Python", sys.version.split()[0])

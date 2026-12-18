@@ -268,6 +268,25 @@ class EnvironmentTests(unittest.TestCase):
             self.assertIn("score 10", path.read_text())
             self.assertNotIn("Unscored", path.read_text())
 
+    def test_hide_context_only_changes_the_exported_video(self):
+        from simple_rua.cli import main
+
+        data = dict(instruction="Hold position", evaluations=[{"score": 1}], goal=True)
+        frames = []
+
+        def capture(run, dest, video):
+            frames.append(video)
+            (dest / "2x.mp4").touch()
+
+        with tempfile.TemporaryDirectory() as folder, patch("simple_rua.replay.export.prepare", return_value=data), \
+                patch("simple_rua.replay.export.export", side_effect=capture):
+            (Path(folder) / "video").mkdir()
+            main(["export", folder, "--hide-context"])
+            self.assertEqual(read(Path(folder) / "video/replay/index.json"), data)
+            self.assertEqual(frames[-1], dict(instruction="", evaluations=[], goal=True))
+            main(["export", folder])
+            self.assertEqual(frames[-1], data)
+
     def test_deadline_during_motion_keeps_the_original_step(self):
         from simple_rua.replay.index import session
         events = [

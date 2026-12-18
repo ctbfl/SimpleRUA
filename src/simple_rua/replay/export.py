@@ -91,7 +91,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         for a, b, gap in intervals(changes, end):
             label(a, b, 1168, 1036, f"{gap:.1f} mm", 33, white, mono, True, 6)
 
-    if d.get("goal", True):
+    goal = d.get("goal", True)
+    if goal:
         label(0, end, 1232, 126, "Goal", 31, bold=True)
         for i, text in enumerate(textwrap.wrap(d.get("instruction", ""), 57, max_lines=3, placeholder="…")):
             label(0, end, 1232, 354+i*23, text, 21, white, mono)
@@ -111,18 +112,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     for a, b, view in intervals([(index(v["ms"]), v) for v in d["views"]], end):
         label(a, b, 1568, 126, view["label"], 30, bold=True)
         label(a, b, 1888, 127, fmt(view["ms"]), 27, grey, mono, False, 6)
-    label(0, end, 1232, 493, "Agent", 35, mint, bold=True)
-    label(0, end, 1360, 494, "Public updates", 26, grey)
+    agent_y = 442 if goal and not d.get("instruction") and not reports else 493
+    label(0, end, 1232, agent_y, "Agent", 35, mint, bold=True)
+    label(0, end, 1360, agent_y+1, "Public updates", 26, grey)
     notes = [(0, None)] + [(index(n["ms"]), n) for n in d["notes"]]
     for a, b, note in intervals(notes, end):
         if note is None:
-            label(a, b, 1232, 537, "Waiting for the first update…", 28, grey)
+            label(a, b, 1232, agent_y+44, "Waiting for the first update…", 28, grey)
             continue
-        label(a, b, 1888, 493, fmt(note["ms"]), 29, mint, mono, False, 6)
+        label(a, b, 1888, agent_y, fmt(note["ms"]), 29, mint, mono, False, 6)
         body = " ".join(note["text"].split())
         wrapped = textwrap.wrap(body, width=48, max_lines=5, placeholder="…")
         for j, s in enumerate(wrapped):
-            label(a, b, 1232, 532+j*30, s, 25, white, mono)
+            label(a, b, 1232, agent_y+39+j*30, s, 25, white, mono)
     box(1232, 678, 656, 2, "324254")
     label(0, end, 1232, 714, "Tool calls", 30, bold=True)
     box(1216, 752, 688, 49, "20394A")
@@ -206,7 +208,7 @@ def export(run, dest, d):
     (tmp / "2x.mp4").replace(dest / "2x.mp4")
 
 
-def build(run, *, require_mp4=True):
+def build(run, *, require_mp4=True, show_context=True):
     run = run.resolve()
     dest = run / "video/replay"
     dest.mkdir(exist_ok=True)
@@ -221,7 +223,9 @@ def build(run, *, require_mp4=True):
         # A failed optional encode must leave the web replay and any prior MP4 intact.
         error = dest / "export-error.txt"
         try:
-            export(run, tmp, data)
+            # Keep instructions and scores in the replay index even when hidden in the video.
+            video = data if show_context else dict(data, instruction="", evaluations=[])
+            export(run, tmp, video)
             (tmp / "2x.mp4").replace(dest / "2x.mp4")
         except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
             error.write_text(f"{type(exc).__name__}: {exc}\n")
