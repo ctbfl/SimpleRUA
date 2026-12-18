@@ -8,7 +8,7 @@ import numpy as np
 from simple_rua.environment import Event, MotionResult
 
 from .motion import TOPDOWN_DEG, MotionPlanner, tilt_deg, timed_segment
-from .robot import CAMERA_HZ, GRIPPERS, HOME, PHYSICS_HZ, attach
+from .robot import ARM_DAMPING, CAMERA_HZ, GRIPPERS, HOME, PHYSICS_HZ, attach
 
 FINGER_SPEED = .2
 WRIST_LIMIT_N = 50.
@@ -115,6 +115,19 @@ class Physics:
                 self.planner.model.compute_forward_kinematics(q)
                 pose = base * self.planner.model.get_link_pose(self.planner.tip)
 
+    def arm_velocity_targets(self, path, ends, current):
+        """Add inertial feedforward through the existing torque-limited PD drives."""
+        velocity = np.diff(path, axis=0, prepend=current[None, :7]) * PHYSICS_HZ
+        velocity[np.array(ends)-1] = 0
+        acceleration = np.diff(velocity, axis=0, prepend=np.zeros((1, 7))) * PHYSICS_HZ
+        q = current.copy()
+        for ref, a, v in zip(path, acceleration, velocity, strict=True):
+            q[:7] = ref
+            mass = self.planner.model.compute_generalized_mass_matrix(q)
+            # A velocity bias of tau / Kd adds tau = M(q) @ qdd before saturation.
+            v += mass[:7, :7] @ a / ARM_DAMPING
+        return velocity
+
     def drive(self, tool, args):
         with self.lock:
             if self.job is not None:
@@ -126,8 +139,7 @@ class Physics:
             joints, velocity = self.arm.active_joints[7:], np.zeros_like(path)
         else:
             joints = self.arm.active_joints[:7]
-            velocity = np.diff(path, axis=0, prepend=current[None, :7]) * PHYSICS_HZ
-            velocity[np.array(ends)-1] = 0
+            velocity = self.arm_velocity_targets(path, ends, current)
         plan_ms = (time.monotonic_ns() - begin) / 1e6
         if len(path) / PHYSICS_HZ >= 89:
             raise ValueError("Trajectory exceeds the 90 s tool timeout. Split the waypoint list.")
@@ -264,6 +276,10 @@ class Physics:
         self.tick += 1
         if not job:
             return
+        if elapsed == len(job["path"]) and job["tool"] != "gripper":
+            # The final braking torque applies for one tick only.
+            for joint in job["joints"]:
+                joint.set_drive_velocity_target(0.)
         if job["tool"] != "gripper" and "interrupted" not in job:
             force = self.wrist_force()
             if force >= WRIST_LIMIT_N:

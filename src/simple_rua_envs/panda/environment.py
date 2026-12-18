@@ -12,6 +12,7 @@ from .robot import (
     CAMERA_HZ,
     CONTACT_OFFSET_M,
     GRIPPERS,
+    LINEAR140_PAD_SIZE,
     PHYSICS_HZ,
     RT_DEPTH,
     RT_SAMPLES,
@@ -23,7 +24,15 @@ from .robot import (
 def robot_spec(arm, gripper):
     hand = dict(type=gripper, width_limits=[0, GRIPPERS[gripper]], finger_thickness=.0152)
     if gripper == "linear140":
-        hand.update(finger_thickness=.010, palm_width=.178)
+        touch_z = LINEAR140_PAD_SIZE / 2
+        hand.update(
+            finger_thickness=.010, palm_width=.178,
+            tcp="xyz tracks the TCP fixed to the hand. With symmetric opening along local ±y, "
+                "the TCP is midway between the centers of the two inner pad faces "
+                f"({LINEAR140_PAD_SIZE * 1000:g} mm square). With local +z straight down, the pad bottoms "
+                f"are flush with the table at TCP z={touch_z:g} m. The lowest Cartesian target "
+                f"z={MIN_Z:g} m leaves {MIN_Z - touch_z:g} m of geometric clearance.",
+        )
     return dict(
         robot="Panda",
         description="Metres from table centre, x right, y away, z up. Joint angles in radians. "

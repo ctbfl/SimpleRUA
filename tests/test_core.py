@@ -119,6 +119,49 @@ assert not {'sapien', 'cv2', 'simple_rua_envs', 'mcp', 'av', 'numpy'} & sys.modu
 
 @unittest.skipUnless(os.environ.get("SIMPLE_RUA_GPU_TESTS") == "1", "requires a GPU and simulator")
 class SimulationTests(unittest.TestCase):
+    def test_recorded_descents_track_and_hold_above_table(self):
+        from types import SimpleNamespace
+        import numpy as np
+        from simple_rua_envs.panda.physics import Physics
+        from simple_rua_envs.panda.robot import DEFAULT_GRIPPER
+        from simple_rua_envs.pick_place.env import PickPlace
+
+        # Recorded starts and waypoints from oi_0610 step 7 and oi_0238 step 46.
+        cases = [
+            ([.69327, -.6571693, -.335866, -2.7322862, -.2329315, 2.0902064, -.2457326], .13992,
+             [[.2466, -.1654, z, 53.2] for z in (.30, .08, .013)]),
+            ([.6867153, -.3954108, -.0034977, -2.0032973, -.0015955, 1.6010964, .7849916], .12001,
+             [[.377, .002, z, 49.] for z in (.194, .05)]),
+        ]
+        for joints, width, points in cases:
+            with self.subTest(target=points[-1]):
+                scene = PickPlace.load(TASKS / "toy_pick_place")
+                events, heights = [], []
+                robot = Physics(scene, DEFAULT_GRIPPER, SimpleNamespace(send=events.append), None, threading.Event())
+                robot.arm.qpos = np.r_[joints, width / 2, width / 2]
+                for joint, value in zip(robot.arm.active_joints, robot.arm.qpos, strict=True):
+                    joint.set_drive_target(value)
+
+                def advance_until(done, timeout):
+                    for _ in range(len(robot.job["path"]) + 300):
+                        if done():
+                            return True
+                        robot.advance()
+                        heights.append(robot.tcp.entity_pose.p[2] - robot.origin[2])
+                    self.fail("Motion did not complete")
+
+                with patch.object(robot.lock, "wait_for", advance_until):
+                    result = robot.drive("move_xyzyaw", dict(points=points))
+                self.assertEqual(result.motion, "completed")
+                actual = [e.data["measured"]["xyz"] for e in events if e.kind == "motion.waypoint"]
+                for xyz, target in zip(actual, points, strict=True):
+                    self.assertLess(np.linalg.norm(np.subtract(xyz, target[:3])), .001)
+                self.assertGreater(min(heights), points[-1][2] - .0005)
+                for _ in range(50):
+                    robot.advance()
+                held = robot.tcp.entity_pose.p - robot.origin
+                self.assertLess(np.linalg.norm(held - points[-1][:3]), .001)
+
     def test_panda_retraces_measured_joints_once_at_the_wrist_limit(self):
         from types import SimpleNamespace
         import numpy as np

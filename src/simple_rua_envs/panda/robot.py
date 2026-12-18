@@ -10,9 +10,11 @@ from .scene import add_camera
 PANDA = ASSETS / "panda/panda_v3.urdf"
 DEFAULT_GRIPPER = "linear140"
 GRIPPERS = {"linear140": 0.14, "panda80": 0.08}  # Maximum total gap in metres.
+LINEAR140_PAD_SIZE = .018  # Side of the square contact face in metres.
 HOME = np.r_[[0.68, -0.4, 0, -2, 0, 1.6, np.pi / 4], np.full(2, GRIPPERS[DEFAULT_GRIPPER] / 2)]
 WIDTH, HEIGHT = 960, 720  # Preserve the 4:3 field of view.
 PHYSICS_HZ = 250
+ARM_DAMPING = 85
 POSITION_ITERATIONS = 255
 CONTACT_OFFSET_M = .002
 CAMERA_HZ = 30
@@ -49,7 +51,7 @@ def install_linear140(builder):
         box(finger, [0, sign*.009, 0], [.026, .018, .0176], steel)
         box(finger, [0, sign*.0065, .0224], [.018, .007, .0272], steel)
         # The pad's inner face is at finger y=0 and centred at hand z=58.4+45 mm.
-        box(finger, [0, sign*.005, .045], [.018, .010, .018], dark)
+        box(finger, [0, sign*.005, .045], [LINEAR140_PAD_SIZE, .010, LINEAR140_PAD_SIZE], dark)
 
 
 def attach(env, gripper, *, camera):
@@ -83,7 +85,9 @@ def attach(env, gripper, *, camera):
     arm.qpos = home
     for i, joint in enumerate(arm.active_joints):
         if i < 7:
-            joint.set_drive_properties(1500, 85, 87 if i < 4 else 12)
+            # The loader defaults to 0.05 even though the Panda URDF specifies zero.
+            joint.set_friction(0.)
+            joint.set_drive_properties(1500, ARM_DAMPING, 87 if i < 4 else 12)
         else:
             joint.set_drive_properties(400, 20, 10)
         joint.set_drive_target(home[i])
