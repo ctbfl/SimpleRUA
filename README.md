@@ -7,8 +7,8 @@
 
 <p align="center">
   <b>Now supported</b><br>
-  <a href="#run-with-a-native-cli"><img src="docs/media/agents-1.svg" width="390" alt="Codex, Claude Code, DeepSeek Harness"></a>
-  <a href="#run-with-a-native-cli"><img src="docs/media/agents-2.svg" width="390" alt="Qwen Code, Antigravity CLI, OpenCode"></a>
+  <a href="#run-with-a-native-cli"><img src="docs/media/agents-1.svg" width="390" alt="Codex, Claude Code, Antigravity CLI"></a>
+  <a href="#run-with-a-native-cli"><img src="docs/media/agents-2.svg" width="390" alt="DeepSeek Harness, OpenCode, Qwen Code"></a>
 </p>
 
 <p align="center">
@@ -240,19 +240,19 @@ Install your chosen CLI on `PATH` and run `simple-rua doctor` to check that Simp
 |---|---|---|
 | `codex` | Sign in to Codex CLI | PNG attachments |
 | `claude` | Sign in to Claude Code or set `ANTHROPIC_API_KEY` | PNG attachments |
-| `dsh` | Set `DEEPSEEK_API_KEY` for DeepSeek Harness | Robot image tools |
-| `qwen` | Set `QWEN_BASE_URL` and `DASHSCOPE_API_KEY` for Qwen Code | Robot image tools |
 | `agy` | Set `GEMINI_API_KEY` or use the SSH login mode described in the [agent guide](docs/agents.md) | Robot image tools or native file reads |
+| `dsh` | Set `DEEPSEEK_API_KEY` for DeepSeek Harness | Robot image tools |
 | `opencode` | Install OpenCode v2 and select a model available without login using `provider/model` | PNG attachments |
+| `qwen` | Set `QWEN_BASE_URL` and `DASHSCOPE_API_KEY` for Qwen Code | Robot image tools |
 
 Specify a vision-capable model available to your account. Codex can use its default model and accepts `--effort` from `low` to `xhigh`. The other CLIs require `--model` and use their native effort settings.
 
 ```sh
 simple-rua run --env organize_it --task oi_0777 --agent claude --model "$CLAUDE_MODEL"
-simple-rua run --env organize_it --task oi_0777 --agent dsh --model "$DEEPSEEK_MODEL"
-simple-rua run --env organize_it --task oi_0777 --agent qwen --model "$QWEN_MODEL"
 simple-rua run --env organize_it --task oi_0777 --agent agy --model "$GEMINI_MODEL"
+simple-rua run --env organize_it --task oi_0777 --agent dsh --model "$DEEPSEEK_MODEL"
 simple-rua run --env organize_it --task oi_0777 --agent opencode --model "$OPENCODE_MODEL"
+simple-rua run --env organize_it --task oi_0777 --agent qwen --model "$QWEN_MODEL"
 ```
 
 Use `--detach` to keep running under user systemd. Panda supports `--gripper linear140` (default, 140 mm) and `--gripper panda80` (80 mm). See [native agents](docs/agents.md) for session handling and the adapter interface.
