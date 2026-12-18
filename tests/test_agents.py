@@ -50,6 +50,16 @@ class NativeAgents(unittest.TestCase):
                         self.assertEqual(launch.argv[-1], self.opening.prompt())
                         self.assertEqual(launch.image_delivery, "robot_paths")
 
+    def test_claude_effort(self):
+        default = self.adapter("claude").prepare(self.opening)
+        self.assertNotIn("--effort", default.argv)
+        adapter = HARNESSES["claude"](self.out, "claude-fable-5-2", "high", stack=self.stack,
+                                      test_url="http://127.0.0.1:1")
+        argv = adapter.prepare(self.opening).argv
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        with self.assertRaises(ValueError):
+            HARNESSES["claude"].options("claude-fable-5-2", "invalid")
+
     def test_optional_goal(self):
         opening = Opening("Move to a pad", {}, ("observe",), self.opening.initial, None)
         launch = self.adapter("claude").prepare(opening)

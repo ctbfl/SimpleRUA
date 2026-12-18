@@ -9,6 +9,7 @@ from .base import Harness, Launch, Opening, stream_json_events
 
 class Claude(Harness):
     name = "claude"
+    efforts = ("low", "medium", "high", "xhigh", "max")
     session_env = ("CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY")
     events = staticmethod(stream_json_events)
 
@@ -33,6 +34,8 @@ class Claude(Harness):
                 "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false,"claudeMdExcludes":["**/CLAUDE.md","**/CLAUDE.local.md","**/.claude/rules/**"]}',
                 "--setting-sources", "", "--tools", "", "--mcp-config", self.mcp_config(opening),
                 "--allowedTools", "mcp__robot", "--permission-mode", "dontAsk", "--input-format", "stream-json"]
+        if self.effort:
+            argv.extend(["--effort", self.effort])
         content = [dict(type="text", text=opening.prompt(attachments=True))]
         for path in opening.images:
             png = (self.out / "work" / path).read_bytes()
