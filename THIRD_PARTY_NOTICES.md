@@ -38,15 +38,13 @@ SOFTWARE.
 
 ## Coding agent logos
 
-The README identifies compatible CLIs using Codex, Claude Code, Qwen and Antigravity icons from [Lobe Icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg` 1.107.0), the [DeepSeek Harness web app icon](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/web/public) (`@deepseek-ai/dsh-web-frontend` 0.3.0-rc.3) and the light and dark marks from [OpenCode](https://opencode.ai/brand). The names and marks belong to their respective owners. Compatibility does not imply endorsement.
+The README identifies compatible CLIs using Codex, Claude Code, DeepSeek, Qwen and Antigravity icons from [Lobe Icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg` 1.107.0) and the light and dark marks from [OpenCode](https://opencode.ai/brand). The names and marks belong to their respective owners. Compatibility does not imply endorsement.
 
-### Lobe Icons and DeepSeek Harness
+### Lobe Icons
 
 MIT License
 
 Copyright (c) 2023 LobeHub
-
-Copyright (c) 2026 DeepSeek
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
